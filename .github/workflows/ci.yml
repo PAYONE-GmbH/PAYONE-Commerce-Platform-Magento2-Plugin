@@ -102,13 +102,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Unit tests need PHPUnit 10+ (attributes, <source> config), i.e. Magento 2.4.8 or newer.
+          # The unit tests use PHPUnit 12 APIs (e.g. getStubBuilder()), which only Magento 2.4.9+ ships.
           # Older Magento versions are checked by compiling the DI configuration.
           - { magento: '2.4.6', constraint: '>=2.4.6 <2.4.7', php: '8.1', compile: true,  unit: false }
           - { magento: '2.4.7', constraint: '>=2.4.7 <2.4.8', php: '8.2', compile: true,  unit: false }
           - { magento: '2.4.7', constraint: '>=2.4.7 <2.4.8', php: '8.3', compile: true,  unit: false }
-          - { magento: '2.4.8', constraint: '>=2.4.8 <2.4.9', php: '8.3', compile: true,  unit: true }
-          - { magento: '2.4.8', constraint: '>=2.4.8 <2.4.9', php: '8.4', compile: true,  unit: true }
+          - { magento: '2.4.8', constraint: '>=2.4.8 <2.4.9', php: '8.3', compile: true,  unit: false }
+          - { magento: '2.4.8', constraint: '>=2.4.8 <2.4.9', php: '8.4', compile: true,  unit: false }
           - { magento: '2.4.9', constraint: '>=2.4.9 <2.4.10', php: '8.4', compile: true,  unit: true }
           # bin/magento fails on Magento 2.4.9 + PHP 8.5 (Adobe issue AC-17975), so only unit tests here
           - { magento: '2.4.9', constraint: '>=2.4.9 <2.4.10', php: '8.5', compile: false, unit: true }
