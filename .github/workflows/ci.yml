@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly run to notice new Magento patch releases that break the module
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Open Source packages are taken from the public Mage-OS mirror, so no repo.magento.com keys are needed
+  MAGENTO_REPOSITORY: https://mirror.mage-os.org/
+  PHP_EXTENSIONS: bcmath, ctype, curl, dom, gd, hash, iconv, intl, mbstring, openssl, pdo_mysql, simplexml, soap, sockets, sodium, xsl, zip
+
+jobs:
+  lint:
+    name: Lint (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.2', '8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: dom, simplexml
+          tools: composer:v2
+          coverage: none
+
+      - name: Validate composer.json
+        run: composer validate --no-check-publish --no-check-lock
+
+      - name: PHP syntax check
+        run: |
+          status=0
+          while IFS= read -r -d '' file; do
+            php -l -d display_errors=1 "$file" > /dev/null || status=1
+          done < <(find . -type f \( -name '*.php' -o -name '*.phtml' \) -not -path './.git/*' -print0)
+          exit $status
+
+      - name: XML well-formedness check
+        if: matrix.php == '8.3'
+        run: |
+          status=0
+          while IFS= read -r -d '' file; do
+            php -r 'libxml_use_internal_errors(true); $d = new DOMDocument(); if (!$d->load($argv[1])) { foreach (libxml_get_errors() as $e) { fwrite(STDERR, $argv[1] . ":" . $e->line . ": " . trim($e->message) . PHP_EOL); } exit(1); }' "$file" || status=1
+          done < <(find etc view -type f -name '*.xml' -print0)
+          exit $status
+
+  coding-standard:
+    name: Magento Coding Standard
+    runs-on: ubuntu-latest
+    # Report-only until the existing findings are fixed; remove this line to make the check blocking
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: module
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2, cs2pr
+          coverage: none
+
+      - name: Install magento/magento-coding-standard
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir phpcs && cd phpcs
+          composer init --no-interaction --name=local/phpcs
+          composer config allow-plugins.dealerdirect/phpcodesniffer-composer-installer true
+          composer require --no-interaction --no-progress \
+            magento/magento-coding-standard dealerdirect/phpcodesniffer-composer-installer
+
+      - name: Run PHP_CodeSniffer (Magento2, errors only = Marketplace severity)
+        run: |
+          ${{ runner.temp }}/phpcs/vendor/bin/phpcs \
+            --standard=Magento2 --severity=10 --extensions=php,phtml \
+            --report-full --report-checkstyle=phpcs-report.xml \
+            module
+      - name: Annotate findings
+        if: always()
+        run: test -f phpcs-report.xml && cs2pr phpcs-report.xml --graceful-warnings || true
+
+  magento:
+    name: Magento ${{ matrix.magento }} / PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Unit tests need PHPUnit 10+ (attributes, <source> config), i.e. Magento 2.4.8 or newer.
+          # Older Magento versions are checked by compiling the DI configuration.
+          - { magento: '2.4.6', constraint: '>=2.4.6 <2.4.7', php: '8.1', compile: true,  unit: false }
+          - { magento: '2.4.7', constraint: '>=2.4.7 <2.4.8', php: '8.2', compile: true,  unit: false }
+          - { magento: '2.4.7', constraint: '>=2.4.7 <2.4.8', php: '8.3', compile: true,  unit: false }
+          - { magento: '2.4.8', constraint: '>=2.4.8 <2.4.9', php: '8.3', compile: true,  unit: true }
+          - { magento: '2.4.8', constraint: '>=2.4.8 <2.4.9', php: '8.4', compile: true,  unit: true }
+          - { magento: '2.4.9', constraint: '>=2.4.9 <2.4.10', php: '8.4', compile: true,  unit: true }
+          # bin/magento fails on Magento 2.4.9 + PHP 8.5 (Adobe issue AC-17975), so only unit tests here
+          - { magento: '2.4.9', constraint: '>=2.4.9 <2.4.10', php: '8.5', compile: false, unit: true }
+    env:
+      # Composer >= 2.9 removes packages with security advisories from resolution, which breaks older Magento versions
+      COMPOSER_NO_SECURITY_BLOCKING: '1'
+      COMPOSER_NO_AUDIT: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: module
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: composer:v2
+          ini-values: memory_limit=-1
+          coverage: none
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-magento-${{ matrix.magento }}-php${{ matrix.php }}-${{ github.run_id }}
+          restore-keys: composer-magento-${{ matrix.magento }}-php${{ matrix.php }}-
+
+      - name: Create Magento project
+        run: |
+          composer create-project --no-install --no-interaction --no-progress \
+            --repository-url="$MAGENTO_REPOSITORY" \
+            magento/project-community-edition magento "${{ matrix.constraint }}"
+          cd magento
+          php -r '
+            $file = "composer.json";
+            $c = json_decode(file_get_contents($file), true);
+            $c["repositories"] = [["type" => "composer", "url" => getenv("MAGENTO_REPOSITORY")]];
+            $c["config"]["allow-plugins"] = true;
+            $c["config"]["audit"]["block-insecure"] = false;
+            file_put_contents($file, json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL);
+          '
+          composer install --no-interaction --no-progress
+          echo "Installed: $(composer show magento/product-community-edition | grep -m1 '^versions')"
+
+      - name: Add module to app/code
+        run: |
+          mkdir -p magento/app/code/Payone/CommercePlatform
+          rsync -a --exclude .git --exclude .github module/ magento/app/code/Payone/CommercePlatform/
+
+      - name: Enable modules and compile DI
+        if: matrix.compile
+        working-directory: magento
+        run: |
+          bin/magento module:enable --all
+          bin/magento module:status Payone_CommercePlatform
+          bin/magento setup:di:compile
+
+      - name: Unit tests
+        if: matrix.unit
+        working-directory: magento
+        run: vendor/bin/phpunit -c app/code/Payone/CommercePlatform/phpunit.xml.dist
