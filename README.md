@@ -2,8 +2,8 @@
 The PAYONE Commerce Platform extension connects your Magento 2 shop to the [PAYONE Commerce Platform](https://www.payone.com) API. Payments are created as commerce cases including the shopping cart, and all follow-up operations such as capture, refund and cancellation are handled directly from the Magento Admin Panel.
 
 ## Requirements
-*	Magento 2.4.4 or higher
-*	PHP 8.1, 8.2, 8.3, 8.4 or 8.5
+*	Magento 2.4.7 or higher
+*	PHP 8.3, 8.4 or 8.5
 *	A PAYONE Commerce Platform merchant account with API key and API secret
 *	Magento cron (`bin/magento cron:run`) running every minute – it starts the message queue consumer that processes the webhooks
 
