@@ -392,6 +392,7 @@
             <argument name="handlers" xsi:type="array">
                 <item name="payment_ids" xsi:type="string">Payone\CommercePlatform\Gateway\Response\PaymentIdsHandler</item>
                 <item name="redirect_url" xsi:type="string">Payone\CommercePlatform\Gateway\Response\RedirectUrlHandler</item>
+                <item name="paypal_order_id" xsi:type="string">Payone\CommercePlatform\Gateway\Response\PayPalOrderIdHandler</item>
                 <item name="pending_state" xsi:type="string">Payone\CommercePlatform\Gateway\Response\PendingStateHandler</item>
                 <item name="checkout_input" xsi:type="string">Payone\CommercePlatform\Gateway\Response\CheckoutInputHandler</item>
             </argument>
@@ -526,6 +527,7 @@
                 <item name="create_payment_intent" xsi:type="string">PayoneCPCreatePaymentIntentCommand</item>
                 <item name="get_payment_intent" xsi:type="string">PayoneCPGetPaymentIntentCommand</item>
                 <item name="patch_payment_intent" xsi:type="string">PayoneCPPatchPaymentIntentCommand</item>
+                <item name="complete_order" xsi:type="string">PayoneCPCompleteOrderCommand</item>
             </argument>
         </arguments>
     </virtualType>
@@ -570,6 +572,21 @@
             <argument name="endpoint" xsi:type="string">/v1/{merchantId}/commerce-cases/{commerceCaseId}/checkouts/{checkoutId}</argument>
             <argument name="httpMethod" xsi:type="string">DELETE</argument>
             <argument name="requestName" xsi:type="string">DeleteCheckout</argument>
+        </arguments>
+    </virtualType>
+
+    <!-- PayPal with the JavaScript SDK: completes the order after the popup (subject: ['order' => order]) -->
+    <virtualType name="PayoneCPCompleteOrderCommand" type="Payone\CommercePlatform\Gateway\Command\ResultCommand">
+        <arguments>
+            <argument name="requestBuilder" xsi:type="object">Payone\CommercePlatform\Gateway\Request\CompleteOrderBuilder</argument>
+            <argument name="transferFactory" xsi:type="object">PayoneCPCompleteOrderTransferFactory</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="PayoneCPCompleteOrderTransferFactory" type="Payone\CommercePlatform\Gateway\Http\TransferFactory">
+        <arguments>
+            <argument name="endpoint" xsi:type="string">/v1/{merchantId}/commerce-cases/{commerceCaseId}/checkouts/{checkoutId}/complete-order</argument>
+            <argument name="httpMethod" xsi:type="string">POST</argument>
+            <argument name="requestName" xsi:type="string">CompleteOrder</argument>
         </arguments>
     </virtualType>
 
@@ -620,6 +637,11 @@
         </arguments>
     </type>
     <type name="Payone\CommercePlatform\Controller\Onepage\Returned">
+        <arguments>
+            <argument name="commandPool" xsi:type="object">PayoneCPServiceCommandPool</argument>
+        </arguments>
+    </type>
+    <type name="Payone\CommercePlatform\Model\PayPal\SdkCheckout">
         <arguments>
             <argument name="commandPool" xsi:type="object">PayoneCPServiceCommandPool</argument>
         </arguments>

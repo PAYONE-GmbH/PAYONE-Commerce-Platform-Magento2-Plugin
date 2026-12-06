@@ -72,6 +72,8 @@
                 <payment_action>authorize</payment_action>
                 <model>Payone\CommercePlatform\Model\Method\PayPal</model>
                 <automatic_capture>0</automatic_capture>
+                <sdk_active>0</sdk_active>
+                <paylater_active>1</paylater_active>
                 <can_initialize>1</can_initialize>
                 <title>PAYONE PayPal</title>
                 <allowspecific>0</allowspecific>
