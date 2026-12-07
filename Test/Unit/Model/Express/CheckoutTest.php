@@ -47,6 +47,7 @@ use Payone\CommercePlatform\Gateway\Request\PaymentIntent\CartBuilder;
 use Payone\CommercePlatform\Gateway\Request\ReturnUrl;
 use Payone\CommercePlatform\Model\Express\Checkout;
 use Payone\CommercePlatform\Model\Method\PayPalExpress;
+use Payone\CommercePlatform\Model\PayPal\SdkConfig;
 use Payone\CommercePlatform\Test\Unit\Helper\OrderMockTrait;
 use Payone\CommercePlatform\Test\Unit\Helper\PaymentMethodTrait;
 use Payone\CommercePlatform\Test\Unit\Helper\QuoteMockTrait;
@@ -159,7 +160,8 @@ class CheckoutTest extends TestCase
     {
         return new PayPalExpress(
             ...$this->methodArguments(['active' => '1']),
-            returnUrl: $this->createStub(ReturnUrl::class)
+            returnUrl: $this->createStub(ReturnUrl::class),
+            sdkConfig: $this->createStub(SdkConfig::class)
         );
     }
 
@@ -225,7 +227,8 @@ class CheckoutTest extends TestCase
 
         $inactive = new PayPalExpress(
             ...$this->methodArguments(['active' => '0']),
-            returnUrl: $this->createStub(ReturnUrl::class)
+            returnUrl: $this->createStub(ReturnUrl::class),
+            sdkConfig: $this->createStub(SdkConfig::class)
         );
         $this->assertFalse($checkout->canStart($this->createExpressQuote(), $inactive));
     }
@@ -251,6 +254,7 @@ class CheckoutTest extends TestCase
 
         $this->assertSame('create_payment_intent', $this->executed[0][0]);
         $this->assertSame('https://shop.test/payone_cp/express/returned/', $this->executed[0][1]['return_url']);
+        $this->assertFalse($this->executed[0][1]['javascript_sdk']);
         $payment = $quote->getPayment();
         $this->assertSame('payone_cp_paypalexpress', $payment->getMethod());
         $this->assertSame(self::INTENT_STARTED, $payment->getAdditionalInformation());
@@ -277,6 +281,55 @@ class CheckoutTest extends TestCase
         $this->expectException(LocalizedException::class);
         $this->expectExceptionMessage('PayPal Express could not be started.');
         $checkout->start($this->createExpressQuote());
+    }
+
+    public function testSdkStartReturnsThePayPalOrderIdOfTheIntent(): void
+    {
+        $this->commandResults['create_payment_intent'] = [
+            'paymentIntentOutput' => [
+                'paymentIntentId' => 'a54749ff',
+                'paymentId' => 'PP2000A6CC1A9R00',
+                'redirectPaymentMethodSpecificOutput' => [
+                    'paymentProduct840SpecificOutput' => ['payPalTransactionId' => '5O190127TN364715T'],
+                ],
+            ],
+        ];
+        $quote = $this->createExpressQuote();
+        $checkout = $this->createCheckout();
+
+        $this->assertSame(['orderId' => '5O190127TN364715T'], $checkout->startSdk($quote));
+
+        $this->assertTrue($this->executed[0][1]['javascript_sdk']);
+        $this->assertSame(self::INTENT_STARTED, $quote->getPayment()->getAdditionalInformation());
+        $this->assertTrue($checkout->isStarted($quote));
+    }
+
+    public function testSdkStartFallsBackToTheRedirect(): void
+    {
+        $this->commandResults['create_payment_intent'] = [
+            'paymentIntentOutput' => [
+                'paymentIntentId' => 'a54749ff',
+                'redirectPaymentMethodSpecificOutput' => [
+                    'redirectData' => ['redirectURL' => 'https://paypal.test/checkoutnow?token=EC-1'],
+                ],
+            ],
+        ];
+
+        $this->assertSame(
+            ['redirectUrl' => 'https://paypal.test/checkoutnow?token=EC-1'],
+            $this->createCheckout()->startSdk($this->createExpressQuote())
+        );
+    }
+
+    public function testSdkStartFailsWithoutPayPalOrderIdAndRedirect(): void
+    {
+        $this->commandResults['create_payment_intent'] = ['paymentIntentOutput' => ['paymentIntentId' => 'a54749ff']];
+        $this->quoteRepository = $this->createMock(CartRepositoryInterface::class);
+        $this->quoteRepository->expects($this->never())->method('save');
+        $checkout = $this->createCheckout();
+
+        $this->expectException(LocalizedException::class);
+        $checkout->startSdk($this->createExpressQuote());
     }
 
     public function testStartFailsForMultiShipping(): void

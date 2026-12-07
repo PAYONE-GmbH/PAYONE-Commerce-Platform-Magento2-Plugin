@@ -29,7 +29,8 @@ use Payone\CommercePlatform\Model\Method\PayPalExpress;
 /**
  * Request for POST /payment-intents (start of PayPal Express)
  *
- * Subject: ['quote' => quote with reserved order id and the PayPal Express method, 'return_url' => URL after PayPal]
+ * Subject: ['quote' => quote with reserved order id and the PayPal Express method, 'return_url' => URL after PayPal,
+ *           'javascript_sdk' => true for the popup of the PayPal JavaScript SDK (optional)]
  */
 class CreateBuilder implements BuilderInterface
 {
@@ -72,7 +73,11 @@ class CreateBuilder implements BuilderInterface
             $this->cartBuilder->build($quote),
             [
                 'paymentMethodSpecificInput' => [
-                    'redirectPaymentMethodSpecificInput' => $method->getIntentInput($returnUrl, $quote->getStoreId()),
+                    'redirectPaymentMethodSpecificInput' => $method->getIntentInput(
+                        $returnUrl,
+                        $quote->getStoreId(),
+                        !empty($buildSubject['javascript_sdk'])
+                    ),
                 ],
             ]
         );

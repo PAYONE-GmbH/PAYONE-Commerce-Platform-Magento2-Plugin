@@ -31,6 +31,7 @@ use Magento\Payment\Model\InfoInterface;
 use Magento\Sales\Model\Order\Payment;
 use Payone\CommercePlatform\Gateway\Request\ReturnUrl;
 use Payone\CommercePlatform\Model\Payone;
+use Payone\CommercePlatform\Model\PayPal\SdkConfig;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -38,7 +39,9 @@ use Psr\Log\LoggerInterface;
  * the address there
  *
  * Flow (Model\Express\Checkout, Controller\Express\*):
- * 1. POST /payment-intents with addressSelectionAtPayPal → redirect to PayPal
+ * 1. POST /payment-intents with addressSelectionAtPayPal → redirect to PayPal, or with the PayPal JavaScript SDK
+ *    (config sdk_active): javaScriptSdkFlow, PayPal opens in a popup with the PayPal order id of the intent
+ *    (payPalTransactionId), "Pay Later" switchable (config paylater_active)
  * 2. back from PayPal: GET /payment-intents/{id} → addresses and email of the PayPal account into the quote
  * 3. review page in the shop: shipping method, terms, place order
  * 4. the order is placed with the normal payment request (initialize, like PayPal) - with the paymentId of the payment
@@ -84,6 +87,7 @@ class PayPalExpress extends PayoneMethod
      * @param CommandPoolInterface $commandPool
      * @param LoggerInterface $logger
      * @param ReturnUrl $returnUrl
+     * @param SdkConfig $sdkConfig
      * @param ValidatorPoolInterface|null $validatorPool
      */
     public function __construct(
@@ -95,6 +99,7 @@ class PayPalExpress extends PayoneMethod
         CommandPoolInterface $commandPool,
         LoggerInterface $logger,
         private readonly ReturnUrl $returnUrl,
+        private readonly SdkConfig $sdkConfig,
         ?ValidatorPoolInterface $validatorPool = null,
     ) {
         parent::__construct(
@@ -123,20 +128,54 @@ class PayPalExpress extends PayoneMethod
     }
 
     /**
+     * Returns if the PayPal buttons of the JavaScript SDK are used: enabled and a PayPal merchant ID known
+     *
+     * @param int|string|null $storeId
+     * @return bool
+     */
+    public function isSdkEnabled(int|string|null $storeId = null): bool
+    {
+        return (bool)$this->getConfigData('sdk_active', $storeId) && $this->sdkConfig->isAvailable($storeId);
+    }
+
+    /**
+     * JavaScript SDK parameters for the PayPal Express buttons, ['sdk' => false] without SDK (redirect)
+     *
+     * @param int|string|null $storeId
+     * @return array
+     */
+    public function getFrontendConfig(int|string|null $storeId = null): array
+    {
+        if (!$this->isSdkEnabled($storeId)) {
+            return ['sdk' => false];
+        }
+        return $this->sdkConfig->getScriptConfig(
+            (bool)$this->getConfigData('paylater_active', $storeId),
+            $this->isAutomaticCapture($storeId),
+            false,
+            $storeId
+        );
+    }
+
+    /**
      * PayPal specific input of the payment intent (POST /payment-intents): the address is chosen at PayPal
      *
      * @param string $returnUrl
      * @param int|string|null $storeId
+     * @param bool $javaScriptSdk PayPal popup of the JavaScript SDK instead of the redirect
      * @return array
      */
-    public function getIntentInput(string $returnUrl, int|string|null $storeId = null): array
-    {
+    public function getIntentInput(
+        string $returnUrl,
+        int|string|null $storeId = null,
+        bool $javaScriptSdk = false
+    ): array {
         return [
             'requiresApproval' => !$this->isAutomaticCapture($storeId),
             'paymentProductId' => self::PAYONE_PRODUCT_ID,
             'paymentProduct840SpecificInput' => [
                 'addressSelectionAtPayPal' => true,
-                'javaScriptSdkFlow' => false,
+                'javaScriptSdkFlow' => $javaScriptSdk,
             ],
             'redirectionData' => [
                 'returnUrl' => $returnUrl,

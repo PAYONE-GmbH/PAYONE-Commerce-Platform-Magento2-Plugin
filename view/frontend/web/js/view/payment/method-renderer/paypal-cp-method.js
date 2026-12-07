@@ -22,59 +22,11 @@ define(
         'Magento_Checkout/js/model/full-screen-loader',
         'mage/url',
         'mage/translate',
+        'Payone_CommercePlatform/js/paypal-sdk',
         'mage/cookies'
     ],
-    function (Component, $, quote, additionalValidators, fullScreenLoader, url, $t) {
+    function (Component, $, quote, additionalValidators, fullScreenLoader, url, $t, loadSdk) {
         'use strict';
-
-        var sdkPromise = null;
-
-        /**
-         * Loads the PayPal JavaScript SDK once per page (parameters see Model\Method\PayPal::getFrontendConfig())
-         *
-         * @param {Object} config
-         * @param {string} currency
-         * @returns {Promise}
-         */
-        function loadSdk(config, currency) {
-            if (sdkPromise === null) {
-                sdkPromise = new Promise(function (resolve, reject) {
-                    var params = {
-                        'client-id': config.clientId,
-                        'merchant-id': config.merchantId,
-                        'currency': currency,
-                        'intent': config.intent,
-                        'locale': config.locale,
-                        'commit': 'true',
-                        'vault': 'false',
-                        'components': 'buttons'
-                    },
-                        script = document.createElement('script');
-
-                    if (config.enableFunding) {
-                        params['enable-funding'] = config.enableFunding;
-                    }
-                    if (config.disableFunding) {
-                        params['disable-funding'] = config.disableFunding;
-                    }
-                    script.src = 'https://www.paypal.com/sdk/js?' + $.param(params);
-                    script.async = true;
-                    script.onload = function () {
-                        if (window.paypal && window.paypal.Buttons) {
-                            resolve(window.paypal);
-                        } else {
-                            reject(new Error('PayPal SDK not available'));
-                        }
-                    };
-                    script.onerror = function () {
-                        sdkPromise = null;
-                        reject(new Error('PayPal SDK could not be loaded'));
-                    };
-                    document.head.appendChild(script);
-                });
-            }
-            return sdkPromise;
-        }
 
         return Component.extend({
             defaults: {

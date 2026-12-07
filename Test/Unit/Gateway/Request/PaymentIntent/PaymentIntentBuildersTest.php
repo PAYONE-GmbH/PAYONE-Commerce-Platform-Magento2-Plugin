@@ -33,6 +33,7 @@ use Payone\CommercePlatform\Gateway\Request\PaymentIntent\PatchBuilder;
 use Payone\CommercePlatform\Gateway\Request\ReturnUrl;
 use Payone\CommercePlatform\Gateway\SubjectReader;
 use Payone\CommercePlatform\Model\Method\PayPalExpress;
+use Payone\CommercePlatform\Model\PayPal\SdkConfig;
 use Payone\CommercePlatform\Test\Unit\Helper\OrderMockTrait;
 use Payone\CommercePlatform\Test\Unit\Helper\PaymentMethodTrait;
 use Payone\CommercePlatform\Test\Unit\Helper\QuoteMockTrait;
@@ -53,7 +54,8 @@ class PaymentIntentBuildersTest extends TestCase
     {
         $method = new PayPalExpress(
             ...$this->methodArguments(['automatic_capture' => '0']),
-            returnUrl: $this->createStub(ReturnUrl::class)
+            returnUrl: $this->createStub(ReturnUrl::class),
+            sdkConfig: $this->createStub(SdkConfig::class)
         );
         $payment = $this->createQuotePayment('payone_cp_paypalexpress', $additionalInformation, $method);
         $address = $this->createQuoteAddress([
@@ -153,6 +155,27 @@ class PaymentIntentBuildersTest extends TestCase
         ], $request['body']['paymentMethodSpecificInput']);
         // the reference prefix is kept for the order
         $this->assertSame('dev', $quote->getPayment()->getAdditionalInformation(MerchantReference::REF_PREFIX_KEY));
+    }
+
+    public function testCreateRequestWithJavaScriptSdk(): void
+    {
+        $builder = new CreateBuilder(
+            new SubjectReader(),
+            new MerchantReference($this->createStub(GeneralConfig::class)),
+            $this->createCartBuilder()
+        );
+
+        $request = $builder->build([
+            'quote' => $this->createExpressQuote(),
+            'return_url' => 'https://shop.test/payone_cp/express/returned/',
+            'javascript_sdk' => true,
+        ]);
+
+        $this->assertSame(
+            ['addressSelectionAtPayPal' => true, 'javaScriptSdkFlow' => true],
+            $request['body']['paymentMethodSpecificInput']['redirectPaymentMethodSpecificInput']
+                ['paymentProduct840SpecificInput']
+        );
     }
 
     public function testCreateRequestKeepsTheStoredReferencePrefix(): void

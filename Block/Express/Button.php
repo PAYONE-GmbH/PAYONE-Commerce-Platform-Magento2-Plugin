@@ -22,6 +22,7 @@ namespace Payone\CommercePlatform\Block\Express;
 
 use Magento\Catalog\Block\ShortcutInterface;
 use Magento\Checkout\Model\Session;
+use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Framework\View\Element\Template;
 use Magento\Payment\Helper\Data as PaymentHelper;
 use Payone\CommercePlatform\Model\Express\Checkout;
@@ -47,6 +48,7 @@ class Button extends Template implements ShortcutInterface
      * @param PaymentHelper $paymentHelper
      * @param Checkout $checkout
      * @param Session $checkoutSession
+     * @param Json $json
      * @param array $data
      */
     public function __construct(
@@ -54,6 +56,7 @@ class Button extends Template implements ShortcutInterface
         private readonly PaymentHelper $paymentHelper,
         private readonly Checkout $checkout,
         private readonly Session $checkoutSession,
+        private readonly Json $json,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -98,14 +101,65 @@ class Button extends Template implements ShortcutInterface
     }
 
     /**
+     * Returns if the PayPal buttons of the JavaScript SDK are shown instead of the link to the redirect
+     *
+     * @return bool
+     */
+    public function isSdkEnabled(): bool
+    {
+        $method = $this->getMethod();
+        return $method !== null && $method->isSdkEnabled($this->_storeManager->getStore()->getId());
+    }
+
+    /**
+     * Returns the id of the container for the PayPal buttons
+     *
+     * @return string
+     */
+    public function getSdkContainerId(): string
+    {
+        return 'payone-cp-express-sdk-'.$this->getLocation();
+    }
+
+    /**
+     * Returns the data-mage-init JSON of the PayPal buttons (js/express-button.js)
+     *
+     * @return string
+     */
+    public function getSdkInitJson(): string
+    {
+        $store = $this->_storeManager->getStore();
+        return (string)$this->json->serialize([
+            'Payone_CommercePlatform/js/express-button' => [
+                'sdk' => $this->getMethod()?->getFrontendConfig($store->getId()) ?? ['sdk' => false],
+                'currency' => (string)$store->getCurrentCurrencyCode(),
+                'sdkStartUrl' => $this->getUrl('payone_cp/express/sdkStart'),
+                'returnedUrl' => $this->getUrl('payone_cp/express/returned'),
+                'startUrl' => $this->getStartUrl(),
+            ],
+        ]);
+    }
+
+    /**
+     * Returns the PayPal Express method, null if it is not available
+     *
+     * @return PayPalExpress|null
+     */
+    private function getMethod(): ?PayPalExpress
+    {
+        $method = $this->paymentHelper->getMethodInstance(Payone::METHOD_PAYPAL_EXPRESS);
+        return $method instanceof PayPalExpress ? $method : null;
+    }
+
+    /**
      * Returns if the button is shown: enabled for the location, in the cart also available for the current quote
      *
      * @return bool
      */
     public function isEnabled(): bool
     {
-        $method = $this->paymentHelper->getMethodInstance(Payone::METHOD_PAYPAL_EXPRESS);
-        if (!$method instanceof PayPalExpress) {
+        $method = $this->getMethod();
+        if ($method === null) {
             return false;
         }
         $storeId = $this->_storeManager->getStore()->getId();

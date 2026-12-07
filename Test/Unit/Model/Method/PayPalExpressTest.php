@@ -25,6 +25,8 @@ use Magento\Framework\Exception\LocalizedException;
 use Payone\CommercePlatform\Gateway\Request\ReturnUrl;
 use Payone\CommercePlatform\Model\Method\PayPalExpress;
 use Payone\CommercePlatform\Model\Payone;
+use Payone\CommercePlatform\Model\PayPal\SdkConfig;
+use Payone\CommercePlatform\Test\Unit\Model\PayPal\SdkConfigTest;
 use Payone\CommercePlatform\Test\Unit\Helper\OrderMockTrait;
 use Payone\CommercePlatform\Test\Unit\Helper\PaymentMethodTrait;
 use PHPUnit\Framework\TestCase;
@@ -36,12 +38,19 @@ class PayPalExpressTest extends TestCase
 
     private const RETURN_URL = 'https://shop.test/payone_cp/onepage/returned/?incrementId=000000100';
 
-    private function createMethod(array $configData = []): PayPalExpress
-    {
+    private function createMethod(
+        array $configData = [],
+        bool $live = false,
+        ?string $liveMerchantId = 'LIVEMERCHANT1'
+    ): PayPalExpress {
         $returnUrl = $this->createStub(ReturnUrl::class);
         $returnUrl->method('get')->willReturn(self::RETURN_URL);
 
-        return new PayPalExpress(...$this->methodArguments($configData), returnUrl: $returnUrl);
+        return new PayPalExpress(
+            ...$this->methodArguments($configData),
+            returnUrl: $returnUrl,
+            sdkConfig: SdkConfigTest::create($live, $liveMerchantId)
+        );
     }
 
     public function testIdentity(): void
@@ -91,6 +100,49 @@ class PayPalExpressTest extends TestCase
             ],
             'redirectionData' => ['returnUrl' => 'https://shop.test/payone_cp/express/returned/'],
         ], $this->createMethod(['automatic_capture' => '1'])->getIntentInput('https://shop.test/payone_cp/express/returned/'));
+    }
+
+    public function testIntentInputWithJavaScriptSdk(): void
+    {
+        $this->assertSame(
+            ['addressSelectionAtPayPal' => true, 'javaScriptSdkFlow' => true],
+            $this->createMethod()->getIntentInput('https://shop.test/r/', null, true)['paymentProduct840SpecificInput']
+        );
+    }
+
+    public function testSdkNeedsActivationAndAMerchantIdInLiveMode(): void
+    {
+        $this->assertFalse($this->createMethod()->isSdkEnabled());
+        $this->assertTrue($this->createMethod(['sdk_active' => '1'])->isSdkEnabled());
+        $this->assertTrue($this->createMethod(['sdk_active' => '1'], true)->isSdkEnabled());
+        $this->assertFalse($this->createMethod(['sdk_active' => '1'], true, '')->isSdkEnabled());
+        $this->assertSame(['sdk' => false], $this->createMethod(['sdk_active' => '1'], true, '')->getFrontendConfig());
+    }
+
+    public function testFrontendConfigWithPayLater(): void
+    {
+        $this->assertSame([
+            'sdk' => true,
+            'clientId' => SdkConfig::CLIENT_ID_TEST,
+            'merchantId' => SdkConfig::MERCHANT_ID_TEST,
+            'intent' => 'capture',
+            'commit' => false,
+            'locale' => 'de_DE',
+            'enableFunding' => 'paylater',
+            'disableFunding' => 'card,sepa',
+        ], $this->createMethod(['sdk_active' => '1', 'paylater_active' => '1', 'automatic_capture' => '1'])
+            ->getFrontendConfig());
+    }
+
+    public function testFrontendConfigLiveWithoutPayLater(): void
+    {
+        $config = $this->createMethod(['sdk_active' => '1', 'paylater_active' => '0'], true)->getFrontendConfig();
+
+        $this->assertSame(SdkConfig::CLIENT_ID_LIVE, $config['clientId']);
+        $this->assertSame('LIVEMERCHANT1', $config['merchantId']);
+        $this->assertSame('authorize', $config['intent']);
+        $this->assertSame('', $config['enableFunding']);
+        $this->assertSame('card,sepa,paylater', $config['disableFunding']);
     }
 
     public function testShortcutNeedsActiveMethodAndLocation(): void

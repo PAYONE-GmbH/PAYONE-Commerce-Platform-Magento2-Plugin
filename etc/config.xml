@@ -101,6 +101,8 @@
                 <automatic_capture>0</automatic_capture>
                 <can_initialize>1</can_initialize>
                 <title>PAYONE PayPal Express</title>
+                <sdk_active>0</sdk_active>
+                <paylater_active>1</paylater_active>
                 <show_in_cart>1</show_in_cart>
                 <show_in_minicart>1</show_in_minicart>
                 <allowspecific>0</allowspecific>

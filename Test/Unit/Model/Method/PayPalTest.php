@@ -22,10 +22,11 @@ declare(strict_types=1);
 namespace Payone\CommercePlatform\Test\Unit\Model\Method;
 
 use Magento\Framework\DataObject;
-use Payone\CommercePlatform\Gateway\Config\GeneralConfig;
 use Payone\CommercePlatform\Gateway\Request\ReturnUrl;
 use Payone\CommercePlatform\Model\Method\PayPal;
 use Payone\CommercePlatform\Model\Payone;
+use Payone\CommercePlatform\Model\PayPal\SdkConfig;
+use Payone\CommercePlatform\Test\Unit\Model\PayPal\SdkConfigTest;
 use Payone\CommercePlatform\Test\Unit\Helper\OrderMockTrait;
 use Payone\CommercePlatform\Test\Unit\Helper\PaymentMethodTrait;
 use PHPUnit\Framework\TestCase;
@@ -39,24 +40,24 @@ class PayPalTest extends TestCase
 
     private const SDK_CONFIG = [
         'sdk_active' => '1',
-        'sdk_client_id' => ' AVNBclient ',
-        'sdk_merchant_id' => 'MERCHANT123',
         'paylater_active' => '1',
     ];
 
-    private function createMethod(bool $automaticCapture, array $configData = []): PayPal
-    {
+    private function createMethod(
+        bool $automaticCapture,
+        array $configData = [],
+        bool $live = false,
+        ?string $liveMerchantId = 'LIVEMERCHANT1'
+    ): PayPal {
         $returnUrl = $this->createStub(ReturnUrl::class);
         $returnUrl->method('get')->willReturn(self::RETURN_URL);
-        $generalConfig = $this->createStub(GeneralConfig::class);
-        $generalConfig->method('getLocale')->willReturn('de_DE');
 
         return new PayPal(
             ...$this->methodArguments(
                 array_merge(['automatic_capture' => $automaticCapture ? '1' : '0'], $configData)
             ),
             returnUrl: $returnUrl,
-            generalConfig: $generalConfig
+            sdkConfig: SdkConfigTest::create($live, $liveMerchantId)
         );
     }
 
@@ -111,11 +112,12 @@ class PayPalTest extends TestCase
         $this->assertTrue($method->usesSdk($payment));
     }
 
-    public function testSdkNeedsClientAndMerchantId(): void
+    public function testSdkNeedsAMerchantIdInLiveMode(): void
     {
         $this->assertTrue($this->createMethod(false, self::SDK_CONFIG)->isSdkEnabled());
-        $this->assertFalse($this->createMethod(false, ['sdk_client_id' => ''] + self::SDK_CONFIG)->isSdkEnabled());
-        $this->assertFalse($this->createMethod(false, ['sdk_merchant_id' => ' '] + self::SDK_CONFIG)->isSdkEnabled());
+        $this->assertTrue($this->createMethod(false, self::SDK_CONFIG, false, null)->isSdkEnabled());
+        $this->assertTrue($this->createMethod(false, self::SDK_CONFIG, true)->isSdkEnabled());
+        $this->assertFalse($this->createMethod(false, self::SDK_CONFIG, true, ' ')->isSdkEnabled());
         $this->assertFalse($this->createMethod(false)->isSdkEnabled());
     }
 
@@ -123,19 +125,22 @@ class PayPalTest extends TestCase
     {
         $this->assertSame([
             'sdk' => true,
-            'clientId' => 'AVNBclient',
-            'merchantId' => 'MERCHANT123',
+            'clientId' => SdkConfig::CLIENT_ID_TEST,
+            'merchantId' => SdkConfig::MERCHANT_ID_TEST,
             'intent' => 'authorize',
+            'commit' => true,
             'locale' => 'de_DE',
             'enableFunding' => 'paylater',
             'disableFunding' => 'card,sepa',
         ], $this->createMethod(false, self::SDK_CONFIG)->getFrontendConfig());
     }
 
-    public function testFrontendConfigWithoutPayLater(): void
+    public function testFrontendConfigLiveWithoutPayLater(): void
     {
-        $config = $this->createMethod(true, ['paylater_active' => '0'] + self::SDK_CONFIG)->getFrontendConfig();
+        $config = $this->createMethod(true, ['paylater_active' => '0'] + self::SDK_CONFIG, true)->getFrontendConfig();
 
+        $this->assertSame(SdkConfig::CLIENT_ID_LIVE, $config['clientId']);
+        $this->assertSame('LIVEMERCHANT1', $config['merchantId']);
         $this->assertSame('capture', $config['intent']);
         $this->assertSame('', $config['enableFunding']);
         $this->assertSame('card,sepa,paylater', $config['disableFunding']);
@@ -144,5 +149,9 @@ class PayPalTest extends TestCase
     public function testFrontendConfigWithoutSdk(): void
     {
         $this->assertSame(['sdk' => false], $this->createMethod(false)->getFrontendConfig());
+        $this->assertSame(
+            ['sdk' => false],
+            $this->createMethod(false, self::SDK_CONFIG, true, '')->getFrontendConfig()
+        );
     }
 }

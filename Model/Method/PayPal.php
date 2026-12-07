@@ -28,16 +28,16 @@ use Magento\Payment\Gateway\Data\PaymentDataObjectFactory;
 use Magento\Payment\Gateway\Validator\ValidatorPoolInterface;
 use Magento\Payment\Model\InfoInterface;
 use Magento\Sales\Model\Order\Payment;
-use Payone\CommercePlatform\Gateway\Config\GeneralConfig;
 use Payone\CommercePlatform\Gateway\Request\ReturnUrl;
 use Payone\CommercePlatform\Model\Payone;
+use Payone\CommercePlatform\Model\PayPal\SdkConfig;
 use Psr\Log\LoggerInterface;
 
 /**
  * PayPal - redirect to PayPal, or with the PayPal JavaScript SDK (button with popup in the checkout)
  *
- * JavaScript SDK (config sdk_active, needs the PayPal client ID of PAYONE and the PayPal merchant ID): the checkout
- * renders the PayPal buttons instead of "Place Order". A click places the order, the payment request contains
+ * JavaScript SDK (config sdk_active, PayPal client ID of PAYONE and merchant ID see Model\PayPal\SdkConfig): the
+ * checkout renders the PayPal buttons instead of "Place Order". A click places the order, the payment request contains
  * javaScriptSdkFlow and PAYONE returns the PayPal order id (payPalTransactionId) for the popup instead of a redirect
  * URL. After the popup the order is completed (complete-order, Model\PayPal\SdkCheckout) and the payment status is
  * checked like after a redirect. The "Pay Later" button of PayPal can only be switched on and off with the SDK
@@ -64,11 +64,6 @@ class PayPal extends PayoneMethod
     protected const ADDITIONAL_DATA_KEYS = [self::KEY_SDK];
 
     /**
-     * Funding sources of the JavaScript SDK PAYONE does not support with PayPal
-     */
-    private const DISABLED_FUNDING = ['card', 'sepa'];
-
-    /**
      * @param ManagerInterface $eventManager
      * @param ValueHandlerPoolInterface $valueHandlerPool
      * @param PaymentDataObjectFactory $paymentDataObjectFactory
@@ -77,7 +72,7 @@ class PayPal extends PayoneMethod
      * @param CommandPoolInterface $commandPool
      * @param LoggerInterface $logger
      * @param ReturnUrl $returnUrl
-     * @param GeneralConfig $generalConfig
+     * @param SdkConfig $sdkConfig
      * @param ValidatorPoolInterface|null $validatorPool
      */
     public function __construct(
@@ -89,7 +84,7 @@ class PayPal extends PayoneMethod
         CommandPoolInterface $commandPool,
         LoggerInterface $logger,
         private readonly ReturnUrl $returnUrl,
-        private readonly GeneralConfig $generalConfig,
+        private readonly SdkConfig $sdkConfig,
         ?ValidatorPoolInterface $validatorPool = null,
     ) {
         parent::__construct(
@@ -132,16 +127,14 @@ class PayPal extends PayoneMethod
     }
 
     /**
-     * Returns if the JavaScript SDK is used: enabled with client ID and merchant ID
+     * Returns if the JavaScript SDK is used: enabled and a PayPal merchant ID known (live: configured)
      *
      * @param int|string|null $storeId
      * @return bool
      */
     public function isSdkEnabled(int|string|null $storeId = null): bool
     {
-        return (bool)$this->getConfigData('sdk_active', $storeId)
-            && trim((string)$this->getConfigData('sdk_client_id', $storeId)) !== ''
-            && trim((string)$this->getConfigData('sdk_merchant_id', $storeId)) !== '';
+        return (bool)$this->getConfigData('sdk_active', $storeId) && $this->sdkConfig->isAvailable($storeId);
     }
 
     /**
@@ -159,8 +152,6 @@ class PayPal extends PayoneMethod
     /**
      * JavaScript SDK parameters for the checkout, empty without SDK (redirect)
      *
-     * intent matches requiresApproval of the payment request. Pay Later: enable-funding or disable-funding.
-     *
      * @return array
      */
     public function getFrontendConfig(): array
@@ -168,23 +159,10 @@ class PayPal extends PayoneMethod
         if (!$this->isSdkEnabled()) {
             return ['sdk' => false];
         }
-
-        $disabledFunding = self::DISABLED_FUNDING;
-        $enabledFunding = [];
-        if ($this->getConfigData('paylater_active')) {
-            $enabledFunding[] = 'paylater';
-        } else {
-            $disabledFunding[] = 'paylater';
-        }
-
-        return [
-            'sdk' => true,
-            'clientId' => trim((string)$this->getConfigData('sdk_client_id')),
-            'merchantId' => trim((string)$this->getConfigData('sdk_merchant_id')),
-            'intent' => $this->isAutomaticCapture() ? 'capture' : 'authorize',
-            'locale' => $this->generalConfig->getLocale(),
-            'enableFunding' => implode(',', $enabledFunding),
-            'disableFunding' => implode(',', $disabledFunding),
-        ];
+        return $this->sdkConfig->getScriptConfig(
+            (bool)$this->getConfigData('paylater_active'),
+            $this->isAutomaticCapture(),
+            true
+        );
     }
 }

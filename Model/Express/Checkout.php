@@ -100,7 +100,7 @@ class Checkout
     }
 
     /**
-     * Starts PayPal Express: creates the payment intent and returns the URL of PayPal
+     * Starts PayPal Express with the redirect: creates the payment intent and returns the URL of PayPal
      *
      * A payment intent of a previous attempt is replaced.
      *
@@ -109,6 +109,52 @@ class Checkout
      * @throws LocalizedException
      */
     public function start(Quote $quote): string
+    {
+        $output = $this->createIntent($quote, false);
+        $redirectUrl = $this->getRedirectUrl($output);
+        if ($redirectUrl === '') {
+            throw new LocalizedException(
+                __('PayPal Express could not be started. Please try again or choose another payment method.')
+            );
+        }
+        $this->storeIntent($quote, $output);
+        return $redirectUrl;
+    }
+
+    /**
+     * Starts PayPal Express with the PayPal JavaScript SDK: creates the payment intent with javaScriptSdkFlow
+     *
+     * Returns ['orderId' => PayPal order id for the popup], or ['redirectUrl' => URL of PayPal] if PAYONE returned
+     * no PayPal order id but a redirect. A payment intent of a previous attempt is replaced.
+     *
+     * @param Quote $quote
+     * @return array
+     * @throws LocalizedException
+     */
+    public function startSdk(Quote $quote): array
+    {
+        $output = $this->createIntent($quote, true);
+        $payPal = $output['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] ?? [];
+        $payPalOrderId = (string)($payPal['payPalTransactionId'] ?? '');
+        $redirectUrl = $this->getRedirectUrl($output);
+        if ($payPalOrderId === '' && $redirectUrl === '') {
+            throw new LocalizedException(
+                __('PayPal Express could not be started. Please try again or choose another payment method.')
+            );
+        }
+        $this->storeIntent($quote, $output);
+        return $payPalOrderId !== '' ? ['orderId' => $payPalOrderId] : ['redirectUrl' => $redirectUrl];
+    }
+
+    /**
+     * Creates the payment intent for the quote and returns paymentIntentOutput (with paymentIntentId)
+     *
+     * @param Quote $quote
+     * @param bool $javaScriptSdk
+     * @return array
+     * @throws LocalizedException
+     */
+    private function createIntent(Quote $quote, bool $javaScriptSdk): array
     {
         if (!$quote->getId() || !$quote->hasItems() || $quote->getHasError()) {
             throw new LocalizedException(__('Your shopping cart is empty or contains errors.'));
@@ -127,24 +173,49 @@ class Checkout
             $intent = $this->commandPool->get('create_payment_intent')->execute([
                 'quote' => $quote,
                 'return_url' => $this->url->getUrl('payone_cp/express/returned'),
+                'javascript_sdk' => $javaScriptSdk,
             ])->get();
         } catch (CommandException $e) {
-            throw new LocalizedException(__('PayPal Express could not be started. Please try again or choose another payment method.'), $e);
+            throw new LocalizedException(
+                __('PayPal Express could not be started. Please try again or choose another payment method.'),
+                $e
+            );
         }
 
         $output = $intent['paymentIntentOutput'] ?? [];
-        $paymentIntentId = (string)($output['paymentIntentId'] ?? '');
-        $redirectUrl = (string)($output['redirectPaymentMethodSpecificOutput']['redirectData']['redirectURL'] ?? '');
-        if ($paymentIntentId === '' || $redirectUrl === '') {
-            throw new LocalizedException(__('PayPal Express could not be started. Please try again or choose another payment method.'));
+        if ((string)($output['paymentIntentId'] ?? '') === '') {
+            throw new LocalizedException(
+                __('PayPal Express could not be started. Please try again or choose another payment method.')
+            );
         }
+        return $output;
+    }
 
-        $payment->setAdditionalInformation(PayPalExpress::KEY_PAYMENT_INTENT_ID, $paymentIntentId);
+    /**
+     * Returns the redirect URL to PayPal of a payment intent, empty if there is none
+     *
+     * @param array $output paymentIntentOutput
+     * @return string
+     */
+    private function getRedirectUrl(array $output): string
+    {
+        return (string)($output['redirectPaymentMethodSpecificOutput']['redirectData']['redirectURL'] ?? '');
+    }
+
+    /**
+     * Stores the created payment intent in the quote payment
+     *
+     * @param Quote $quote
+     * @param array $output paymentIntentOutput
+     * @return void
+     */
+    private function storeIntent(Quote $quote, array $output): void
+    {
+        $payment = $quote->getPayment();
+        $payment->setAdditionalInformation(PayPalExpress::KEY_PAYMENT_INTENT_ID, (string)$output['paymentIntentId']);
         $payment->setAdditionalInformation(PayPalExpress::KEY_INTENT_PAYMENT_ID, (string)($output['paymentId'] ?? ''));
         $payment->setAdditionalInformation(PayPalExpress::KEY_INTENT_AMOUNT, $this->getAmountKey($quote));
         $this->quoteRepository->save($quote);
-
-        return $redirectUrl;
     }
 
     /**

@@ -24,6 +24,8 @@ namespace Payone\CommercePlatform\Test\Unit\Controller\Express;
 use Magento\Checkout\Api\AgreementsValidatorInterface;
 use Magento\Checkout\Model\Session;
 use Magento\Framework\App\RequestInterface;
+use Magento\Framework\Controller\Result\Json;
+use Magento\Framework\Controller\Result\JsonFactory;
 use Magento\Framework\Controller\Result\Redirect;
 use Magento\Framework\Controller\Result\RedirectFactory;
 use Magento\Framework\Exception\LocalizedException;
@@ -38,6 +40,7 @@ use Payone\CommercePlatform\Controller\Express\PlaceOrder;
 use Payone\CommercePlatform\Controller\Express\Returned;
 use Payone\CommercePlatform\Controller\Express\Review;
 use Payone\CommercePlatform\Controller\Express\SaveShippingMethod;
+use Payone\CommercePlatform\Controller\Express\SdkStart;
 use Payone\CommercePlatform\Controller\Express\Start;
 use Payone\CommercePlatform\Model\Express\Checkout;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -115,6 +118,71 @@ class ExpressControllersTest extends TestCase
         $this->expectRedirectPath('checkout/cart');
 
         (new Start($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger))->execute();
+    }
+
+    private function createSdkStart(?LoggerInterface $logger = null): array
+    {
+        $json = new class extends Json {
+            public array $data = [];
+            public int $code = 200;
+
+            public function __construct()
+            {
+            }
+
+            public function setData($data, $cycleCheck = false, $options = [])
+            {
+                $this->data = $data;
+                return $this;
+            }
+
+            public function setHttpResponseCode($httpCode)
+            {
+                $this->code = $httpCode;
+                return $this;
+            }
+        };
+        $jsonFactory = $this->createStub(JsonFactory::class);
+        $jsonFactory->method('create')->willReturn($json);
+        $controller = new SdkStart(
+            $this->session,
+            $this->checkout,
+            $jsonFactory,
+            $logger ?? $this->createStub(LoggerInterface::class)
+        );
+        return [$controller, $json];
+    }
+
+    public function testSdkStartReturnsThePayPalOrderId(): void
+    {
+        $this->checkout->expects($this->once())->method('startSdk')->with($this->quote)->willReturn(['orderId' => '5O1']);
+        [$controller, $json] = $this->createSdkStart();
+
+        $controller->execute();
+        $this->assertSame(200, $json->code);
+        $this->assertSame(['orderId' => '5O1'], $json->data);
+    }
+
+    public function testSdkStartError(): void
+    {
+        $this->checkout->method('startSdk')->willThrowException(new LocalizedException(__('Not available')));
+        [$controller, $json] = $this->createSdkStart();
+
+        $controller->execute();
+        $this->assertSame(400, $json->code);
+        $this->assertSame(['error' => 'Not available'], $json->data);
+    }
+
+    public function testSdkStartUnexpectedErrorIsLogged(): void
+    {
+        $this->checkout->method('startSdk')->willThrowException(new \RuntimeException('curl'));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('critical');
+        [$controller, $json] = $this->createSdkStart($logger);
+
+        $controller->execute();
+        $this->assertSame(400, $json->code);
+        $this->assertStringStartsWith('PayPal Express could not be started.', $json->data['error']);
     }
 
     public function testReturnedApprovedToReview(): void

@@ -34,6 +34,21 @@
             <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
             <config_path>payment/payone_cp_paypalexpress/automatic_capture</config_path>
         </field>
+        <field id="sdk_active" translate="label,comment" type="select" sortOrder="22" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>Use PayPal buttons (JavaScript SDK)</label>
+            <comment>Shows the PayPal buttons, PayPal opens in a popup instead of the redirect. Needed to switch "Pay Later" on or off. The PayPal client ID of PAYONE is set automatically, the PayPal merchant ID for live is taken from the PayPal settings. In live mode without it the customer is redirected to PayPal.</comment>
+            <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+            <config_path>payment/payone_cp_paypalexpress/sdk_active</config_path>
+        </field>
+        <field id="paylater_active" translate="label,comment" type="select" sortOrder="23" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>Offer "Pay Later"</label>
+            <comment>Shows the "Pay Later" button of PayPal if the customer is eligible.</comment>
+            <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+            <config_path>payment/payone_cp_paypalexpress/paylater_active</config_path>
+            <depends>
+                <field id="sdk_active">1</field>
+            </depends>
+        </field>
         <field id="show_in_cart" translate="label,comment" type="select" sortOrder="24" showInDefault="1" showInWebsite="1" showInStore="1">
             <label>Show button in the cart</label>
             <comment>PayPal Express button below "Proceed to Checkout" on the cart page.</comment>

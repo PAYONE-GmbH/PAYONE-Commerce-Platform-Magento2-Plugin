@@ -1,0 +1,129 @@
+/**
+ * PAYONE Commerce Platform Magento 2 Connector
+ *
+ * Copyright (c) 2026 PAYONE GmbH
+ *
+ * This source file is subject to the MIT License that is bundled
+ * with this package in the file LICENSE.
+ *
+ * @category  Payone
+ * @package   Payone_CommercePlatform_Magento2_Plugin
+ * @author    FATCHIP GmbH <support@fatchip.de>
+ * @copyright 2026 PAYONE GmbH
+ * @license   https://opensource.org/licenses/MIT MIT License
+ * @link      https://www.payone.de
+ */
+define(
+    [
+        'jquery',
+        'mage/translate',
+        'Payone_CommercePlatform/js/paypal-sdk',
+        'mage/cookies'
+    ],
+    function ($, $t, loadSdk) {
+        'use strict';
+
+        /**
+         * PayPal Express with the PayPal JavaScript SDK (Block\Express\Button, template express/button.phtml)
+         *
+         * Click: payment intent with javaScriptSdkFlow (payone_cp/express/sdkStart) → PayPal popup with its PayPal
+         * order id → after the approval to payone_cp/express/returned (addresses from PayPal, review page). If the SDK
+         * can not be loaded the link to the redirect (payone_cp/express/start) is shown instead.
+         *
+         * Config: sdk (Model\PayPal\SdkConfig::getScriptConfig()), currency, sdkStartUrl, returnedUrl, startUrl
+         */
+        return function (config, element) {
+            var containerId = element.id,
+                redirectUrl = null;
+
+            /**
+             * Shows the link to the redirect instead of the buttons
+             */
+            function showFallback(container) {
+                $(container).siblings('.payone-cp-express-button').removeClass('payone-cp-express-hidden');
+                $(container).addClass('payone-cp-express-hidden');
+            }
+
+            /**
+             * Shows an error message above the button
+             *
+             * @param {HTMLElement} container
+             * @param {string} message
+             */
+            function showError(container, message) {
+                var $error = $(container).siblings('.payone-cp-express-error');
+
+                $error.text(message || $t('PayPal Express could not be started. Please try again or choose another payment method.'));
+                $error.removeClass('payone-cp-express-hidden');
+            }
+
+            /**
+             * Creates the payment intent and returns the PayPal order id for the popup
+             *
+             * @param {HTMLElement} container
+             * @returns {Promise<string>}
+             */
+            function createOrder(container) {
+                redirectUrl = null;
+                $(container).siblings('.payone-cp-express-error').addClass('payone-cp-express-hidden');
+
+                return new Promise(function (resolve, reject) {
+                    $.ajax({
+                        url: config.sdkStartUrl,
+                        type: 'POST',
+                        dataType: 'json',
+                        data: {form_key: $.mage.cookies.get('form_key')}
+                    }).done(function (response) {
+                        if (response && response.orderId) {
+                            resolve(response.orderId);
+                            return;
+                        }
+                        redirectUrl = response && response.redirectUrl ? response.redirectUrl : config.startUrl;
+                        reject(new Error('No PayPal order id'));
+                    }).fail(function (xhr) {
+                        showError(container, xhr.responseJSON && xhr.responseJSON.error);
+                        reject(new Error('PayPal Express could not be started'));
+                    });
+                });
+            }
+
+            /**
+             * Renders the PayPal buttons into the container if it exists and is still empty
+             *
+             * The minicart content can be rendered again by Knockout, so the container is looked up by its id.
+             */
+            function render() {
+                var container = document.getElementById(containerId);
+
+                if (!container || container.childElementCount > 0) {
+                    return;
+                }
+                loadSdk(config.sdk, config.currency).then(function (paypal) {
+                    if (container.childElementCount > 0) {
+                        return null;
+                    }
+                    return paypal.Buttons({
+                        style: {layout: 'horizontal', color: 'gold', shape: 'rect', label: 'paypal', tagline: false},
+                        createOrder: function () {
+                            return createOrder(container);
+                        },
+                        onApprove: function () {
+                            window.location.assign(config.returnedUrl);
+                        },
+                        onError: function () {
+                            if (redirectUrl) {
+                                window.location.assign(redirectUrl);
+                            }
+                        }
+                    }).render(container);
+                }).catch(function () {
+                    // SDK not available (blocked, wrong merchant ID): PayPal Express with the redirect
+                    showFallback(container);
+                });
+            }
+
+            render();
+            $(document).on('dropdowndialogopen', '[data-block="minicart"]', render);
+        };
+    }
+);
