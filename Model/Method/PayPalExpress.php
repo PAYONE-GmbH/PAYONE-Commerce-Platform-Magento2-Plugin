@@ -73,6 +73,11 @@ class PayPalExpress extends PayoneMethod
     public const KEY_APPROVED = 'payone_cp_express_approved';
 
     /**
+     * additional_information key of the quote payment: PayPal URL of the payment intent (redirect flow)
+     */
+    public const KEY_REDIRECT_URL = 'payone_cp_express_redirect_url';
+
+    /**
      * Places where the PayPal Express button can be shown (config show_<location>)
      */
     public const LOCATION_CART = 'cart';

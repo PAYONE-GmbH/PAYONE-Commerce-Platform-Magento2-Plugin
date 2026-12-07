@@ -45,6 +45,7 @@ use Payone\CommercePlatform\Controller\Express\SaveShippingMethod;
 use Payone\CommercePlatform\Controller\Express\SdkStart;
 use Payone\CommercePlatform\Controller\Express\Start;
 use Payone\CommercePlatform\Model\Express\Checkout;
+use Payone\CommercePlatform\Model\Express\PayPalDataMissingException;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -193,7 +194,7 @@ class ExpressControllersTest extends TestCase
         $this->checkout->method('isAddressComplete')->willReturn(true);
         $this->expectRedirectPath('payone_cp/express/review');
 
-        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $this->createStub(LoggerInterface::class)))->execute();
+        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $this->createStub(LoggerInterface::class), $this->createRequest([])))->execute();
     }
 
     public function testReturnedWithIncompleteAddressToTheAddressPage(): void
@@ -204,7 +205,7 @@ class ExpressControllersTest extends TestCase
         $this->expectRedirectPath('payone_cp/express/address');
 
         $logger = $this->createStub(LoggerInterface::class);
-        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger))->execute();
+        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger, $this->createRequest([])))->execute();
     }
 
     public function testReturnedCancelledToCart(): void
@@ -213,7 +214,45 @@ class ExpressControllersTest extends TestCase
         $this->messageManager->expects($this->once())->method('addNoticeMessage');
         $this->expectRedirectPath('checkout/cart');
 
-        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $this->createStub(LoggerInterface::class)))->execute();
+        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $this->createStub(LoggerInterface::class), $this->createRequest([])))->execute();
+    }
+
+    public function testReturnedAfterPopupApprovalPassesTheFlag(): void
+    {
+        $this->checkout->expects($this->once())->method('returnFromPayPal')->with($this->quote, true)->willReturn(true);
+        $this->checkout->method('isAddressComplete')->willReturn(true);
+        $this->expectRedirectPath('payone_cp/express/review');
+
+        $logger = $this->createStub(LoggerInterface::class);
+        $request = $this->createRequest(['approved' => '1']);
+        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger, $request))->execute();
+    }
+
+    public function testReturnedWithoutPayPalDataAfterPopupApprovalRedirectsToPayPal(): void
+    {
+        $this->checkout->method('returnFromPayPal')->willThrowException(
+            new PayPalDataMissingException(__('No data'), 'https://www.sandbox.paypal.com/checkoutnow?token=5O1')
+        );
+        $this->messageManager->expects($this->once())->method('addNoticeMessage');
+        $this->messageManager->expects($this->never())->method('addErrorMessage');
+        $this->redirect->expects($this->once())->method('setUrl')
+            ->with('https://www.sandbox.paypal.com/checkoutnow?token=5O1')->willReturnSelf();
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('warning');
+
+        $request = $this->createRequest(['approved' => '1']);
+        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger, $request))->execute();
+    }
+
+    public function testReturnedWithoutPayPalDataAndWithoutRedirectUrlToCart(): void
+    {
+        $this->checkout->method('returnFromPayPal')->willThrowException(new PayPalDataMissingException(__('No data')));
+        $this->messageManager->expects($this->once())->method('addErrorMessage');
+        $this->expectRedirectPath('checkout/cart');
+
+        $logger = $this->createStub(LoggerInterface::class);
+        $request = $this->createRequest(['approved' => '1']);
+        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger, $request))->execute();
     }
 
     public function testReviewWithoutApprovalToCart(): void

@@ -65,6 +65,11 @@ class Checkout
     ];
 
     /**
+     * How often the payment intent is read after the approval in the popup until it contains the PayPal data
+     */
+    private const INTENT_READ_ATTEMPTS = 5;
+
+    /**
      * @param CommandPoolInterface $commandPool PayoneCPServiceCommandPool
      * @param CartRepositoryInterface $quoteRepository
      * @param QuoteManagement $quoteManagement
@@ -76,6 +81,7 @@ class Checkout
      * @param CartBuilder $cartBuilder
      * @param AddressMetadataInterface $addressMetadata
      * @param DirectoryHelper $directoryHelper
+     * @param int $intentRetryDelay microseconds between two reads of the payment intent after the popup approval
      */
     public function __construct(
         private readonly CommandPoolInterface $commandPool,
@@ -89,6 +95,7 @@ class Checkout
         private readonly CartBuilder $cartBuilder,
         private readonly AddressMetadataInterface $addressMetadata,
         private readonly DirectoryHelper $directoryHelper,
+        private readonly int $intentRetryDelay = 500000,
     ) {
     }
 
@@ -453,26 +460,40 @@ class Checkout
         $payment->setAdditionalInformation(PayPalExpress::KEY_PAYMENT_INTENT_ID, (string)$output['paymentIntentId']);
         $payment->setAdditionalInformation(PayPalExpress::KEY_INTENT_PAYMENT_ID, (string)($output['paymentId'] ?? ''));
         $payment->setAdditionalInformation(PayPalExpress::KEY_INTENT_AMOUNT, $this->getAmountKey($quote));
+        if ($this->getRedirectUrl($output) !== '') {
+            $payment->setAdditionalInformation(PayPalExpress::KEY_REDIRECT_URL, $this->getRedirectUrl($output));
+        }
         $this->quoteRepository->save($quote);
     }
 
     /**
      * Customer returned from PayPal: takes email and addresses of the payment intent into the quote
      *
+     * After the approval in the popup of the JavaScript SDK the PayPal data can reach the payment intent with a
+     * short delay, the intent is read again then (at most 2 seconds, like PAYONE's own client SDK does).
+     *
      * @param Quote $quote
+     * @param bool $approvedInPopup the PayPal JavaScript SDK reported the approval (onApprove)
      * @return bool false if the payment was not approved at PayPal (cancelled), the express state is reset then
+     * @throws PayPalDataMissingException approved in the popup, but the payment intent has no PayPal data
      * @throws LocalizedException
      */
-    public function returnFromPayPal(Quote $quote): bool
+    public function returnFromPayPal(Quote $quote, bool $approvedInPopup = false): bool
     {
         if (!$this->isStarted($quote)) {
             throw new LocalizedException(__('Your PayPal Express session has expired. Please start PayPal Express again.'));
         }
 
-        try {
-            $intent = $this->commandPool->get('get_payment_intent')->execute(['quote' => $quote])->get();
-        } catch (CommandException $e) {
-            throw new LocalizedException(__('The PayPal Express data could not be loaded. Please try again.'), $e);
+        $attempts = $approvedInPopup ? self::INTENT_READ_ATTEMPTS : 1;
+        for ($attempt = 1; $attempt <= $attempts; $attempt++) {
+            if ($attempt > 1 && $this->intentRetryDelay > 0) {
+                usleep($this->intentRetryDelay); // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            }
+            $intent = $this->readIntent($quote);
+            $payPal = $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] ?? [];
+            if ($this->hasPayPalData($payPal)) {
+                break;
+            }
         }
 
         $payment = $quote->getPayment();
@@ -481,9 +502,14 @@ class Checkout
             $payment->setAdditionalInformation(PayPalExpress::KEY_INTENT_PAYMENT_ID, $paymentId);
         }
 
-        $payPal = $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] ?? [];
-        $email = (string)($payPal['customerAccount']['emailAddress'] ?? '');
-        if (empty($payPal['shippingAddress']) && empty($payPal['billingAddress']) && $email === '') {
+        if (!$this->hasPayPalData($payPal)) {
+            if ($approvedInPopup) {
+                // not a cancellation: the customer approved, PAYONE has no data (yet) - keep the payment intent
+                throw new PayPalDataMissingException(
+                    __('PayPal has not yet sent the PayPal Express data. Please try again.'),
+                    (string)$payment->getAdditionalInformation(PayPalExpress::KEY_REDIRECT_URL)
+                );
+            }
             $this->cancel($quote);
             return false;
         }
@@ -501,6 +527,34 @@ class Checkout
         }
         $this->quoteRepository->save($quote);
         return true;
+    }
+
+    /**
+     * Reads the payment intent of the quote
+     *
+     * @param Quote $quote
+     * @return array
+     * @throws LocalizedException
+     */
+    private function readIntent(Quote $quote): array
+    {
+        try {
+            return $this->commandPool->get('get_payment_intent')->execute(['quote' => $quote])->get();
+        } catch (CommandException $e) {
+            throw new LocalizedException(__('The PayPal Express data could not be loaded. Please try again.'), $e);
+        }
+    }
+
+    /**
+     * Returns if the PayPal output of the payment intent contains addresses or the email (customer approved)
+     *
+     * @param mixed $payPal paymentProduct840SpecificOutput
+     * @return bool
+     */
+    private function hasPayPalData(mixed $payPal): bool
+    {
+        return is_array($payPal) && (!empty($payPal['shippingAddress']) || !empty($payPal['billingAddress'])
+            || (string)($payPal['customerAccount']['emailAddress'] ?? '') !== '');
     }
 
     /**
@@ -647,6 +701,7 @@ class Checkout
         $payment->unsAdditionalInformation(PayPalExpress::KEY_INTENT_PAYMENT_ID);
         $payment->unsAdditionalInformation(PayPalExpress::KEY_INTENT_AMOUNT);
         $payment->unsAdditionalInformation(PayPalExpress::KEY_APPROVED);
+        $payment->unsAdditionalInformation(PayPalExpress::KEY_REDIRECT_URL);
     }
 
     /**

@@ -49,6 +49,7 @@ use Payone\CommercePlatform\Gateway\Request\LineItemsBuilder;
 use Payone\CommercePlatform\Gateway\Request\PaymentIntent\CartBuilder;
 use Payone\CommercePlatform\Gateway\Request\ReturnUrl;
 use Payone\CommercePlatform\Model\Express\Checkout;
+use Payone\CommercePlatform\Model\Express\PayPalDataMissingException;
 use Payone\CommercePlatform\Model\Method\PayPalExpress;
 use Payone\CommercePlatform\Model\PayPal\SdkConfig;
 use Payone\CommercePlatform\Test\Unit\Helper\OrderMockTrait;
@@ -113,6 +114,9 @@ class CheckoutTest extends TestCase
             $command->method('execute')->willReturnCallback(function (array $subject) use ($name) {
                 $this->executed[] = [$name, $subject];
                 $result = $this->commandResults[$name] ?? [];
+                if ($result instanceof \Closure) {
+                    $result = $result();
+                }
                 if ($result instanceof \Exception) {
                     throw $result;
                 }
@@ -158,7 +162,8 @@ class CheckoutTest extends TestCase
             $url,
             new CartBuilder(new AmountConverter(), new LineItemsBuilder(new AmountConverter())),
             $this->createAddressMetadata(),
-            $this->createDirectoryHelper()
+            $this->createDirectoryHelper(),
+            0
         );
     }
 
@@ -298,7 +303,10 @@ class CheckoutTest extends TestCase
         $this->assertFalse($this->executed[0][1]['javascript_sdk']);
         $payment = $quote->getPayment();
         $this->assertSame('payone_cp_paypalexpress', $payment->getMethod());
-        $this->assertSame(self::INTENT_STARTED, $payment->getAdditionalInformation());
+        $this->assertSame(
+            self::INTENT_STARTED + [PayPalExpress::KEY_REDIRECT_URL => 'https://paypal.test/checkoutnow?token=EC-1'],
+            $payment->getAdditionalInformation()
+        );
         $this->assertTrue($checkout->isStarted($quote));
         $this->assertFalse($checkout->isApproved($quote));
     }
@@ -625,6 +633,51 @@ class CheckoutTest extends TestCase
 
         $this->assertNull($quote->getPayment()->getMethod());
         $this->assertSame([], $quote->getPayment()->getAdditionalInformation());
+    }
+
+    public function testReturnAfterPopupApprovalReadsTheIntentAgainUntilThePayPalDataArrived(): void
+    {
+        $reads = 0;
+        $this->commandResults['get_payment_intent'] = static function () use (&$reads) {
+            $reads++;
+            $intent = ['paymentIntentId' => 'a54749ff', 'paymentId' => 'PP2000A6CC1A9R00'];
+            if ($reads < 3) {
+                return $intent;
+            }
+            $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] = [
+                'customerAccount' => ['emailAddress' => 'paypal@example.com', 'firstName' => 'John', 'surname' => 'Doe'],
+                'shippingAddress' => ['street' => 'Coral Avenue 3', 'zip' => '24103', 'city' => 'Kiel', 'countryCode' => 'DE'],
+            ];
+            return $intent;
+        };
+        $quote = $this->createExpressQuote(self::INTENT_STARTED, [], $this->createShippingAddress(['flatrate_flatrate']));
+
+        $this->assertTrue($this->createCheckout()->returnFromPayPal($quote, true));
+
+        $this->assertSame(3, $reads);
+        $this->assertTrue($quote->getPayment()->getAdditionalInformation(PayPalExpress::KEY_APPROVED));
+    }
+
+    public function testReturnAfterPopupApprovalWithoutPayPalDataKeepsTheIntent(): void
+    {
+        $reads = 0;
+        $this->commandResults['get_payment_intent'] = static function () use (&$reads) {
+            $reads++;
+            return ['paymentIntentId' => 'a54749ff'];
+        };
+        $started = self::INTENT_STARTED + [PayPalExpress::KEY_REDIRECT_URL => 'https://paypal.test/checkoutnow?token=5O1'];
+        $quote = $this->createExpressQuote($started);
+
+        try {
+            $this->createCheckout()->returnFromPayPal($quote, true);
+            $this->fail('PayPalDataMissingException expected');
+        } catch (PayPalDataMissingException $e) {
+            $this->assertSame('https://paypal.test/checkoutnow?token=5O1', $e->getRedirectUrl());
+        }
+
+        $this->assertSame(5, $reads);
+        $this->assertSame('payone_cp_paypalexpress', $quote->getPayment()->getMethod());
+        $this->assertSame($started, $quote->getPayment()->getAdditionalInformation());
     }
 
     public function testReturnWithoutStartFails(): void

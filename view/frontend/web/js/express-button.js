@@ -108,7 +108,10 @@ define(
                             return createOrder(container);
                         },
                         onApprove: function () {
-                            window.location.assign(config.returnedUrl);
+                            // approved=1: approved in the popup, not cancelled (see Controller\Express\Returned)
+                            window.location.assign(
+                                config.returnedUrl + (config.returnedUrl.indexOf('?') === -1 ? '?' : '&') + 'approved=1'
+                            );
                         },
                         onError: function () {
                             if (redirectUrl) {
