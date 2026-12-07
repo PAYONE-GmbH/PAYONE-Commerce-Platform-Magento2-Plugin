@@ -557,6 +557,94 @@ class Checkout
     }
 
     /**
+     * Delivery address changed in the PayPal popup (onShippingAddressChange): shipping costs for the delivery country
+     *
+     * The delivery country is taken from GetPaymentIntent (never from the data of the PayPal SDK). The shipping costs
+     * are calculated for it (current method if available, otherwise the cheapest) and the payment intent is updated
+     * with PatchPaymentIntent if the amount changed. Without a delivery country in the intent nothing changes.
+     *
+     * @param Quote $quote
+     * @return void
+     * @throws LocalizedException the delivery country is not possible (PayPal rejects the address then)
+     */
+    public function changeShippingCountry(Quote $quote): void
+    {
+        if (!$this->isStarted($quote)) {
+            throw new LocalizedException(__('Your PayPal Express session has expired. Please start PayPal Express again.'));
+        }
+        if ($quote->isVirtual()) {
+            return;
+        }
+
+        $intent = $this->readIntent($quote);
+        $payPalAddress = $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput']
+            ['shippingAddress'] ?? [];
+        $country = is_array($payPalAddress) ? strtoupper((string)($payPalAddress['countryCode'] ?? '')) : '';
+        if ($country === '') {
+            return;
+        }
+
+        $method = $quote->getPayment()->getMethodInstance();
+        if (!$method->canUseForCountry($country)) {
+            throw new LocalizedException(__('PayPal Express is not available for deliveries to this country.'));
+        }
+
+        $shippingAddress = $quote->getShippingAddress();
+        $shippingAddress->setCountryId($country);
+        foreach (['zip' => 'postcode', 'city' => 'city'] as $payPalField => $field) {
+            if ((string)($payPalAddress[$payPalField] ?? '') !== '') {
+                $shippingAddress->setData($field, (string)$payPalAddress[$payPalField]);
+            }
+        }
+        $shippingAddress->removeAllShippingRates();
+        $shippingAddress->setCollectShippingRates(true);
+        $quote->setTotalsCollectedFlag(false);
+        $quote->collectTotals();
+
+        $rate = $this->getShippingRateForCountryChange($quote);
+        if ($rate === null) {
+            throw new LocalizedException(__('There is no shipping to this country.'));
+        }
+        if ($shippingAddress->getShippingMethod() !== $rate) {
+            $shippingAddress->setShippingMethod($rate);
+            $shippingAddress->setCollectShippingRates(true);
+            $quote->setTotalsCollectedFlag(false);
+            $quote->collectTotals();
+        }
+        $this->quoteRepository->save($quote);
+        $this->updatePaymentIntent($quote);
+    }
+
+    /**
+     * Returns the current shipping method if it is available, otherwise the cheapest one, null if there is none
+     *
+     * @param Quote $quote
+     * @return string|null
+     */
+    private function getShippingRateForCountryChange(Quote $quote): ?string
+    {
+        $current = (string)$quote->getShippingAddress()->getShippingMethod();
+        $cheapest = null;
+        $cheapestPrice = null;
+        foreach ($quote->getShippingAddress()->getGroupedAllShippingRates() as $carrierRates) {
+            foreach ($carrierRates as $rate) {
+                if ($rate->getErrorMessage()) {
+                    continue;
+                }
+                $code = (string)$rate->getCode();
+                if ($code === $current) {
+                    return $code;
+                }
+                if ($cheapestPrice === null || (float)$rate->getPrice() < $cheapestPrice) {
+                    $cheapest = $code;
+                    $cheapestPrice = (float)$rate->getPrice();
+                }
+            }
+        }
+        return $cheapest;
+    }
+
+    /**
      * Sets the shipping method chosen on the review page
      *
      * @param Quote $quote

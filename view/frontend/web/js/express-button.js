@@ -30,7 +30,8 @@ define(
          * order id → after the approval to payone_cp/express/returned (addresses from PayPal, review page). If the SDK
          * can not be loaded the link to the redirect (payone_cp/express/start) is shown instead.
          *
-         * Config: sdk (Model\PayPal\SdkConfig::getScriptConfig()), currency, sdkStartUrl, returnedUrl, startUrl
+         * Config: sdk (Model\PayPal\SdkConfig::getScriptConfig()), currency, sdkStartUrl, sdkShippingChangeUrl, returnedUrl,
+         * startUrl
          */
         return function (config, element) {
             var containerId = element.id,
@@ -88,6 +89,33 @@ define(
             }
 
             /**
+             * Delivery address changed in the popup: shipping costs and payment intent for the delivery country
+             *
+             * The shop takes the delivery country from GetPaymentIntent, not from the data of the PayPal SDK
+             * (Controller\Express\SdkShippingChange). Rejected if the shop does not deliver there.
+             *
+             * @param {Object} data
+             * @param {Object} actions
+             * @returns {Promise}
+             */
+            function shippingAddressChange(data, actions) {
+                return new Promise(function (resolve, reject) {
+                    $.ajax({
+                        url: config.sdkShippingChangeUrl,
+                        type: 'POST',
+                        dataType: 'json',
+                        data: {form_key: $.mage.cookies.get('form_key')}
+                    }).done(function () {
+                        resolve();
+                    }).fail(function () {
+                        Promise.resolve(
+                            actions.reject(data && data.errors ? data.errors.COUNTRY_ERROR : undefined)
+                        ).then(resolve, reject);
+                    });
+                });
+            }
+
+            /**
              * Forwards to the return URL of the shop after the approval in the popup
              *
              * The payment is not completed at PayPal: Controller\Express\Returned reads the payment intent
@@ -129,6 +157,9 @@ define(
                         style: {layout: 'vertical', color: 'gold', shape: 'rect', label: 'checkout'},
                         createOrder: function () {
                             return createOrder(container);
+                        },
+                        onShippingAddressChange: function (data, actions) {
+                            return shippingAddressChange(data, actions);
                         },
                         onApprove: function (data) {
                             forward(data);

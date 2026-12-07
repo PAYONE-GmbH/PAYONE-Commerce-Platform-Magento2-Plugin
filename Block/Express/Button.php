@@ -134,6 +134,7 @@ class Button extends Template implements ShortcutInterface
                 'sdk' => $this->getMethod()?->getFrontendConfig($store->getId()) ?? ['sdk' => false],
                 'currency' => (string)$store->getCurrentCurrencyCode(),
                 'sdkStartUrl' => $this->getUrl('payone_cp/express/sdkStart'),
+                'sdkShippingChangeUrl' => $this->getUrl('payone_cp/express/sdkShippingChange'),
                 'returnedUrl' => $this->getUrl('payone_cp/express/returned'),
                 'startUrl' => $this->getStartUrl(),
             ],

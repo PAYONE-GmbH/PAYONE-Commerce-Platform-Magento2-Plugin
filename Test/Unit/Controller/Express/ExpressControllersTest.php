@@ -42,6 +42,7 @@ use Payone\CommercePlatform\Controller\Express\Returned;
 use Payone\CommercePlatform\Controller\Express\SaveAddress;
 use Payone\CommercePlatform\Controller\Express\Review;
 use Payone\CommercePlatform\Controller\Express\SaveShippingMethod;
+use Payone\CommercePlatform\Controller\Express\SdkShippingChange;
 use Payone\CommercePlatform\Controller\Express\SdkStart;
 use Payone\CommercePlatform\Controller\Express\Start;
 use Payone\CommercePlatform\Model\Express\Checkout;
@@ -181,6 +182,26 @@ class ExpressControllersTest extends TestCase
             $logger ?? $this->createStub(LoggerInterface::class)
         );
         return [$controller, $json];
+    }
+
+    public function testSdkShippingChange(): void
+    {
+        $this->checkout->expects($this->once())->method('changeShippingCountry')->with($this->quote);
+        [$json, $jsonFactory] = $this->createJson();
+        (new SdkShippingChange($this->session, $this->checkout, $jsonFactory, $this->createStub(LoggerInterface::class)))->execute();
+
+        $this->assertSame(200, $json->code);
+        $this->assertSame(['success' => true], $json->data);
+    }
+
+    public function testSdkShippingChangeRejected(): void
+    {
+        $this->checkout->method('changeShippingCountry')->willThrowException(new LocalizedException(__('No shipping')));
+        [$json, $jsonFactory] = $this->createJson();
+        (new SdkShippingChange($this->session, $this->checkout, $jsonFactory, $this->createStub(LoggerInterface::class)))->execute();
+
+        $this->assertSame(400, $json->code);
+        $this->assertSame(['error' => 'No shipping'], $json->data);
     }
 
     public function testSdkStartReturnsThePayPalOrderId(): void

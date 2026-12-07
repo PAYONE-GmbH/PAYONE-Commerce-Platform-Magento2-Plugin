@@ -680,6 +680,55 @@ class CheckoutTest extends TestCase
         $this->assertSame($started, $quote->getPayment()->getAdditionalInformation());
     }
 
+    public function testShippingCountryChangeUpdatesShippingAndIntent(): void
+    {
+        $this->commandResults['get_payment_intent'] = [
+            'redirectPaymentMethodSpecificOutput' => [
+                'paymentProduct840SpecificOutput' => [
+                    'shippingAddress' => ['countryCode' => 'at', 'zip' => '1010', 'city' => 'Wien'],
+                ],
+            ],
+        ];
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate']);
+        // shipping costs for AT: 35.00 instead of 30.00 sent to the intent
+        $quote = $this->createExpressQuote(self::INTENT_STARTED, ['grand_total' => 35.00], $shippingAddress);
+
+        $this->createCheckout()->changeShippingCountry($quote);
+
+        $this->assertSame('3500 EUR', $quote->getPayment()->getAdditionalInformation(PayPalExpress::KEY_INTENT_AMOUNT));
+        $this->assertSame('AT', $shippingAddress->getCountryId());
+        $this->assertSame('1010', $shippingAddress->getPostcode());
+        $this->assertSame('Wien', $shippingAddress->getCity());
+        $this->assertSame('flatrate_flatrate', $shippingAddress->getShippingMethod());
+        $this->assertSame(['get_payment_intent', 'patch_payment_intent'], array_column($this->executed, 0));
+    }
+
+    public function testShippingCountryChangeWithoutCountryInTheIntentChangesNothing(): void
+    {
+        $this->commandResults['get_payment_intent'] = ['paymentIntentId' => 'a54749ff'];
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate'], ['country_id' => 'DE']);
+        $quote = $this->createExpressQuote(self::INTENT_STARTED, [], $shippingAddress);
+
+        $this->createCheckout()->changeShippingCountry($quote);
+
+        $this->assertSame('DE', $shippingAddress->getCountryId());
+        $this->assertSame(['get_payment_intent'], array_column($this->executed, 0));
+    }
+
+    public function testShippingCountryChangeWithoutShippingIsRejected(): void
+    {
+        $this->commandResults['get_payment_intent'] = [
+            'redirectPaymentMethodSpecificOutput' => [
+                'paymentProduct840SpecificOutput' => ['shippingAddress' => ['countryCode' => 'JP']],
+            ],
+        ];
+        $quote = $this->createExpressQuote(self::INTENT_STARTED, [], $this->createShippingAddress([]));
+
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('There is no shipping to this country.');
+        $this->createCheckout()->changeShippingCountry($quote);
+    }
+
     public function testReturnWithoutStartFails(): void
     {
         $this->expectException(LocalizedException::class);
