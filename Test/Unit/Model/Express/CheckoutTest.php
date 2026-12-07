@@ -461,6 +461,43 @@ class CheckoutTest extends TestCase
         $this->assertNull($shippingAddress->getShippingMethod());
     }
 
+    public function testReturnWithBillingCountryOnlyTakesTheAddressOfTheShippingAddress(): void
+    {
+        $this->commandResults['get_payment_intent'] = [
+            'redirectPaymentMethodSpecificOutput' => [
+                'paymentProduct840SpecificOutput' => [
+                    'billingAddress' => ['countryCode' => 'DE'],
+                    'customerAccount' => ['emailAddress' => 'john@example.com', 'firstName' => 'John', 'surname' => 'Doe'],
+                    'shippingAddress' => [
+                        'name' => ['firstName' => 'Jane', 'surname' => 'Doe'],
+                        'street' => 'Coral Avenue',
+                        'houseNumber' => '3',
+                        'additionalInfo' => 'Apartment 203',
+                        'zip' => '24103',
+                        'city' => 'Kiel',
+                        'countryCode' => 'DE',
+                    ],
+                ],
+            ],
+        ];
+        $billingAddress = $this->createQuoteAddress();
+        $quote = $this->createExpressQuote(
+            self::INTENT_STARTED,
+            [],
+            $this->createShippingAddress(['flatrate_flatrate']),
+            $billingAddress
+        );
+
+        $this->assertTrue($this->createCheckout()->returnFromPayPal($quote));
+
+        // name of the PayPal account, address of the shipping address
+        $this->assertSame('John', $billingAddress->getFirstname());
+        $this->assertSame(['Coral Avenue 3', 'Apartment 203'], $billingAddress->getStreet());
+        $this->assertSame('24103', $billingAddress->getPostcode());
+        $this->assertSame('Kiel', $billingAddress->getCity());
+        $this->assertSame('DE', $billingAddress->getCountryId());
+    }
+
     public function testReturnOfLoggedInCustomerKeepsTheCustomerEmail(): void
     {
         $this->commandResults['get_payment_intent'] = [

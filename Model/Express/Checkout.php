@@ -514,10 +514,7 @@ class Checkout
         $account = $payPal['customerAccount'] ?? [];
         $email = (string)($account['emailAddress'] ?? '');
         $shippingData = $payPal['shippingAddress'] ?? [];
-        $billingData = $payPal['billingAddress'] ?? [];
-        if (empty($billingData['countryCode'])) {
-            $billingData = $shippingData;
-        }
+        $billingData = $this->completeBillingAddress($payPal['billingAddress'] ?? [], $shippingData);
 
         $accountName = [
             'firstName' => (string)($account['firstName'] ?? ''),
@@ -552,6 +549,32 @@ class Checkout
             $shippingAddress->setSameAsBilling(0);
             $shippingAddress->setCollectShippingRates(true);
         }
+    }
+
+    /**
+     * Returns the billing address, with the address of the shipping address if street, zip or city is missing
+     *
+     * PayPal often returns only the country for the billing address. The address fields are then taken completely
+     * from the shipping address, so street, zip and city are never mixed from two addresses.
+     *
+     * @param array $billingData PAYONE billing address
+     * @param array $shippingData PAYONE shipping address
+     * @return array
+     */
+    private function completeBillingAddress(array $billingData, array $shippingData): array
+    {
+        $isComplete = static fn (array $data): bool => !empty($data['countryCode'])
+            && trim((string)($data['street'] ?? '')) !== ''
+            && trim((string)($data['zip'] ?? '')) !== ''
+            && trim((string)($data['city'] ?? '')) !== '';
+
+        if ($isComplete($billingData) || !$isComplete($shippingData)) {
+            return empty($billingData['countryCode']) ? $shippingData : $billingData;
+        }
+        foreach (['street', 'houseNumber', 'additionalInfo', 'zip', 'city', 'state', 'countryCode'] as $field) {
+            $billingData[$field] = $shippingData[$field] ?? null;
+        }
+        return $billingData;
     }
 
     /**
