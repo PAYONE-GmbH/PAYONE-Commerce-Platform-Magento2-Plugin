@@ -34,12 +34,17 @@ define(
          * startUrl
          */
         return function (config, element) {
-            var containerId = element.id;
+            var containerId = element.id,
+                approved = false;
 
             /**
-             * Shows the link to the redirect instead of the buttons
+             * Shows the link to the redirect instead of the buttons - only if the PayPal SDK cannot be used, never
+             * after the customer approved in the popup
              */
             function showFallback(container) {
+                if (approved) {
+                    return;
+                }
                 $(container).siblings('.payone-cp-express-button').removeClass('payone-cp-express-hidden');
                 $(container).addClass('payone-cp-express-hidden');
             }
@@ -124,6 +129,8 @@ define(
              */
             function forward(data) {
                 var params = {approved: 1};
+
+                approved = true;
 
                 if (data && data.orderID) {
                     params.token = data.orderID;
