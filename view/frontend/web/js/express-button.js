@@ -126,7 +126,8 @@ define(
                 container.dataset.payoneCpRendering = '1';
                 loadSdk(config.sdk, config.currency).then(function (paypal) {
                     return paypal.Buttons({
-                        style: {layout: 'vertical', color: 'gold', shape: 'rect', label: 'paypal'},
+                        // label checkout: the payment is completed on the review page of the shop, not in the popup (commit=false)
+                        style: {layout: 'vertical', color: 'gold', shape: 'rect', label: 'checkout'},
                         createOrder: function () {
                             return createOrder(container);
                         },
