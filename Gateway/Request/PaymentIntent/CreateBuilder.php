@@ -64,9 +64,10 @@ class CreateBuilder implements BuilderInterface
         $body = array_merge(
             [
                 'references' => [
+                    // PAYONE requires the same merchantReference for the order that is linked to the intent later
                     'merchantReference' => $this->merchantReference->getForQuote(
                         $quote,
-                        MerchantReference::PREFIX_PAYMENT_INTENT
+                        MerchantReference::PREFIX_ORDER
                     ),
                 ],
             ],

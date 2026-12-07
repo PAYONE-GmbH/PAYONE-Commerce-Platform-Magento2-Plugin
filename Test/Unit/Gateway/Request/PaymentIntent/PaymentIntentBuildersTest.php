@@ -139,7 +139,7 @@ class PaymentIntentBuildersTest extends TestCase
         $this->assertSame(1, $request['store_id']);
         $this->assertSame('000000123', $request['order_increment_id']);
         $this->assertSame('payone_cp_paypalexpress', $request['payment_method']);
-        $this->assertSame(['merchantReference' => 'pidev000000123'], $request['body']['references']);
+        $this->assertSame(['merchantReference' => 'oddev000000123'], $request['body']['references']);
         $this->assertSame(self::EXPECTED_CART['amountOfMoney'], $request['body']['amountOfMoney']);
         $this->assertSame(self::EXPECTED_CART['shoppingCart'], $request['body']['shoppingCart']);
         $this->assertSame([
@@ -184,7 +184,7 @@ class PaymentIntentBuildersTest extends TestCase
         $generalConfig->method('getRefPrefix')->willReturn('new-');
         $quote = $this->createExpressQuote([MerchantReference::REF_PREFIX_KEY => 'old-']);
 
-        $this->assertSame('piold-000000123', (new MerchantReference($generalConfig))->getForQuote($quote, MerchantReference::PREFIX_PAYMENT_INTENT));
+        $this->assertSame('odold-000000123', (new MerchantReference($generalConfig))->getForQuote($quote, MerchantReference::PREFIX_ORDER));
     }
 
     public function testGetRequest(): void

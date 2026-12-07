@@ -37,7 +37,6 @@ class MerchantReference
     public const PREFIX_CAPTURE = 'cp';
     public const PREFIX_REFUND = 'rf';
     public const PREFIX_MANDATE = 'md'; // SEPA mandate reference
-    public const PREFIX_PAYMENT_INTENT = 'pi'; // PayPal Express
 
     /**
      * Key in additional_information of the payment: reference prefix the references of the order are built with

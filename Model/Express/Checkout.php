@@ -65,11 +65,6 @@ class Checkout
     ];
 
     /**
-     * How often the payment intent is read after the approval in the popup until it contains the PayPal data
-     */
-    private const INTENT_READ_ATTEMPTS = 5;
-
-    /**
      * @param CommandPoolInterface $commandPool PayoneCPServiceCommandPool
      * @param CartRepositoryInterface $quoteRepository
      * @param QuoteManagement $quoteManagement
@@ -81,7 +76,6 @@ class Checkout
      * @param CartBuilder $cartBuilder
      * @param AddressMetadataInterface $addressMetadata
      * @param DirectoryHelper $directoryHelper
-     * @param int $intentRetryDelay microseconds between two reads of the payment intent after the popup approval
      */
     public function __construct(
         private readonly CommandPoolInterface $commandPool,
@@ -95,7 +89,6 @@ class Checkout
         private readonly CartBuilder $cartBuilder,
         private readonly AddressMetadataInterface $addressMetadata,
         private readonly DirectoryHelper $directoryHelper,
-        private readonly int $intentRetryDelay = 500000,
     ) {
     }
 
@@ -469,8 +462,9 @@ class Checkout
     /**
      * Customer returned from PayPal: takes email and addresses of the payment intent into the quote
      *
-     * After the approval in the popup of the JavaScript SDK the PayPal data can reach the payment intent with a
-     * short delay, the intent is read again then (at most 2 seconds, like PAYONE's own client SDK does).
+     * After the approval in the popup of the JavaScript SDK PAYONE has no PayPal data in the payment intent (it only
+     * gets them on the redirect way back from PayPal): the customer is sent to PayPal with the redirect URL of the
+     * same payment intent then (PayPalDataMissingException), not treated as cancelled.
      *
      * @param Quote $quote
      * @param bool $approvedInPopup the PayPal JavaScript SDK reported the approval (onApprove)
@@ -484,17 +478,8 @@ class Checkout
             throw new LocalizedException(__('Your PayPal Express session has expired. Please start PayPal Express again.'));
         }
 
-        $attempts = $approvedInPopup ? self::INTENT_READ_ATTEMPTS : 1;
-        for ($attempt = 1; $attempt <= $attempts; $attempt++) {
-            if ($attempt > 1 && $this->intentRetryDelay > 0) {
-                usleep($this->intentRetryDelay); // phpcs:ignore Magento2.Functions.DiscouragedFunction
-            }
-            $intent = $this->readIntent($quote);
-            $payPal = $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] ?? [];
-            if ($this->hasPayPalData($payPal)) {
-                break;
-            }
-        }
+        $intent = $this->readIntent($quote);
+        $payPal = $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] ?? [];
 
         $payment = $quote->getPayment();
         $paymentId = (string)($intent['paymentId'] ?? '');
