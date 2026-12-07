@@ -37,6 +37,9 @@ class ApplePayConfig
     /* Apple allows at most 64 characters for the display name of the merchant session */
     private const DISPLAY_NAME_MAX_LENGTH = 64;
 
+    /* Upper limit for the content of the domain verification file */
+    private const DOMAIN_ASSOCIATION_MAX_LENGTH = 65536;
+
     /**
      * @param GeneralConfig $generalConfig
      * @param StoreManagerInterface $storeManager
@@ -50,7 +53,8 @@ class ApplePayConfig
     }
 
     /**
-     * Returns if merchant identifier, certificate and private key are configured
+     * Returns if merchant identifier, certificate, private key and at least one card network are configured
+     * (without card networks Apple Pay can not be started in the browser)
      *
      * @param int|string|null $store
      * @return bool
@@ -59,7 +63,8 @@ class ApplePayConfig
     {
         return $this->getMerchantIdentifier($store) !== ''
             && $this->getCertificate($store) !== ''
-            && $this->getPrivateKey($store) !== '';
+            && $this->getPrivateKey($store) !== ''
+            && $this->getSupportedNetworks($store) !== [];
     }
 
     /**
@@ -130,6 +135,30 @@ class ApplePayConfig
     public function getSupportedNetworks(int|string|null $store = null): array
     {
         return array_values(array_filter(explode(',', (string)$this->getValue('supported_networks', $store))));
+    }
+
+    /**
+     * Returns the content of the Apple Pay domain verification file (served at
+     * /.well-known/apple-developer-merchantid-domain-association), null if nothing usable is configured
+     *
+     * @param int|string|null $store
+     * @return string|null
+     */
+    public function getDomainAssociation(int|string|null $store = null): ?string
+    {
+        $content = $this->getValue('domain_association', $store);
+        if (!is_string($content)) {
+            return null;
+        }
+
+        $content = trim($content);
+        if ($content === ''
+            || strlen($content) > self::DOMAIN_ASSOCIATION_MAX_LENGTH
+            || preg_match('/[^\x20-\x7E\r\n\t]/', $content) === 1
+        ) {
+            return null;
+        }
+        return $content;
     }
 
     /**
