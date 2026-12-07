@@ -22,6 +22,8 @@ declare(strict_types=1);
 namespace Payone\CommercePlatform\Test\Unit\Model\Express;
 
 use Magento\Checkout\Model\Session;
+use Magento\Customer\Api\AddressMetadataInterface;
+use Magento\Customer\Api\Data\AttributeMetadataInterface;
 use Magento\Customer\Api\Data\GroupInterface;
 use Magento\Directory\Model\Region;
 use Magento\Directory\Model\RegionFactory;
@@ -141,8 +143,25 @@ class CheckoutTest extends TestCase
             $regionFactory,
             $this->eventManager,
             $url,
-            new CartBuilder(new AmountConverter(), new LineItemsBuilder(new AmountConverter()))
+            new CartBuilder(new AmountConverter(), new LineItemsBuilder(new AmountConverter())),
+            $this->createAddressMetadata()
         );
+    }
+
+    /**
+     * Phone number required or optional, like the customer configuration
+     *
+     * @var bool
+     */
+    private bool $telephoneRequired = false;
+
+    private function createAddressMetadata(): AddressMetadataInterface
+    {
+        $attribute = $this->createStub(AttributeMetadataInterface::class);
+        $attribute->method('isRequired')->willReturnCallback(fn () => $this->telephoneRequired);
+        $metadata = $this->createStub(AddressMetadataInterface::class);
+        $metadata->method('getAttributeMetadata')->willReturn($attribute);
+        return $metadata;
     }
 
     /**
@@ -524,6 +543,33 @@ class CheckoutTest extends TestCase
         $this->assertSame('', $billingAddress->getPostcode());
     }
 
+    public function testReturnTakesThePhoneNumberOfPayPal(): void
+    {
+        $this->commandResults['get_payment_intent'] = [
+            'redirectPaymentMethodSpecificOutput' => [
+                'paymentProduct840SpecificOutput' => [
+                    'customerAccount' => ['emailAddress' => 'jane@example.com', 'phoneNumber' => '+49 431 99'],
+                    'shippingAddress' => [
+                        'street' => 'Coral Avenue 3',
+                        'zip' => '24103',
+                        'city' => 'Kiel',
+                        'countryCode' => 'DE',
+                    ],
+                ],
+            ],
+        ];
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate']);
+        $billingAddress = $this->createQuoteAddress();
+        $quote = $this->createExpressQuote(self::INTENT_STARTED, [], $shippingAddress, $billingAddress);
+        $checkout = $this->createCheckout();
+
+        $this->assertTrue($checkout->returnFromPayPal($quote));
+
+        $this->assertSame('+49 431 99', $billingAddress->getTelephone());
+        $this->assertSame('+49 431 99', $shippingAddress->getTelephone());
+        $this->assertFalse($checkout->isTelephoneMissing($quote));
+    }
+
     public function testReturnOfLoggedInCustomerKeepsTheCustomerEmail(): void
     {
         $this->commandResults['get_payment_intent'] = [
@@ -646,6 +692,47 @@ class CheckoutTest extends TestCase
 
         $this->assertSame([], $this->executed);
         $this->assertNull($quote->getCustomerIsGuest());
+    }
+
+    public function testPlaceNeedsARequiredPhoneNumber(): void
+    {
+        $this->telephoneRequired = true;
+        $quote = $this->createExpressQuote(
+            self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true],
+            ['customer_id' => 5],
+            $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate'])
+        );
+        $this->quoteManagement = $this->createMock(QuoteManagement::class);
+        $this->quoteManagement->expects($this->never())->method('submit');
+        $checkout = $this->createCheckout();
+
+        $this->assertTrue($checkout->isTelephoneMissing($quote));
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('Please enter your phone number.');
+        $checkout->place($quote, ' ');
+    }
+
+    public function testPlaceSetsTheEnteredPhoneNumber(): void
+    {
+        $this->telephoneRequired = true;
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate']);
+        $billingAddress = $this->createQuoteAddress(['telephone' => '0431 123']);
+        $quote = $this->createExpressQuote(
+            self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true],
+            ['customer_id' => 5],
+            $shippingAddress,
+            $billingAddress
+        );
+        $this->quoteManagement = $this->createStub(QuoteManagement::class);
+        $this->quoteManagement->method('submit')->willReturn($this->createOrder());
+        $checkout = $this->createCheckout();
+
+        $checkout->place($quote, ' 0170 555 ');
+
+        // an existing phone number is kept
+        $this->assertSame('0431 123', $billingAddress->getTelephone());
+        $this->assertSame('0170 555', $shippingAddress->getTelephone());
+        $this->assertFalse($checkout->isTelephoneMissing($quote));
     }
 
     public function testPlaceNeedsAShippingMethod(): void

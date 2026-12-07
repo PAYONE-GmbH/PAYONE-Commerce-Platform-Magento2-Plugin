@@ -251,7 +251,7 @@ class ExpressControllersTest extends TestCase
         $validator = $this->createStub(AgreementsValidatorInterface::class);
         $validator->method('isValid')->willReturn($agreementsValid);
         return new PlaceOrder(
-            $this->createRequest(['agreement' => ['1' => '1']]),
+            $this->createRequest(['agreement' => ['1' => '1'], 'telephone' => '0170 555']),
             $this->session,
             $this->checkout,
             $validator,
@@ -263,7 +263,7 @@ class ExpressControllersTest extends TestCase
 
     public function testPlaceOrderToStatusCheck(): void
     {
-        $this->checkout->expects($this->once())->method('place')->with($this->quote);
+        $this->checkout->expects($this->once())->method('place')->with($this->quote, '0170 555');
         $this->session->method('getPayoneCpRedirectUrl')->willReturn(null);
         $this->expectRedirectPath('payone_cp/onepage/returned');
 

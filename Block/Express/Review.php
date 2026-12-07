@@ -28,6 +28,7 @@ use Magento\Quote\Model\Quote\Address;
 use Magento\Quote\Model\Quote\Address\Rate;
 use Magento\Quote\Model\Quote\Item\AbstractItem;
 use Magento\Tax\Helper\Data as TaxHelper;
+use Payone\CommercePlatform\Model\Express\Checkout;
 
 /**
  * Review page of PayPal Express (payone_cp/express/review): addresses from PayPal, items, shipping method, totals
@@ -44,6 +45,7 @@ class Review extends Template
      * @param Session $checkoutSession
      * @param PriceCurrencyInterface $priceCurrency
      * @param TaxHelper $taxHelper
+     * @param Checkout $checkout
      * @param array $data
      */
     public function __construct(
@@ -51,6 +53,7 @@ class Review extends Template
         private readonly Session $checkoutSession,
         private readonly PriceCurrencyInterface $priceCurrency,
         private readonly TaxHelper $taxHelper,
+        private readonly Checkout $checkout,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -245,5 +248,36 @@ class Review extends Template
     public function getCartUrl(): string
     {
         return $this->getUrl('checkout/cart');
+    }
+
+    /**
+     * Returns if the customer has to enter a phone number (PayPal did not send one)
+     *
+     * @return bool
+     */
+    public function isTelephoneMissing(): bool
+    {
+        return $this->checkout->isTelephoneMissing($this->getQuote());
+    }
+
+    /**
+     * Returns if the phone number is required
+     *
+     * @return bool
+     */
+    public function isTelephoneRequired(): bool
+    {
+        return $this->checkout->isTelephoneRequired();
+    }
+
+    /**
+     * Returns the phone number of an address of the quote, for the input field
+     *
+     * @return string
+     */
+    public function getTelephone(): string
+    {
+        $quote = $this->getQuote();
+        return (string)($quote->getBillingAddress()->getTelephone() ?: $quote->getShippingAddress()->getTelephone());
     }
 }

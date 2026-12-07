@@ -80,3 +80,6 @@
 "Shows the ""Pay Later"" button of PayPal if the customer is eligible.","Zeigt den Button ""Später bezahlen"" von PayPal, wenn der Kunde dafür in Frage kommt."
 "No PayPal order was found.","Es wurde keine PayPal-Bestellung gefunden."
 "PayPal could not be started. Please try again or choose another payment method.","PayPal konnte nicht gestartet werden. Bitte versuchen Sie es erneut oder wählen Sie eine andere Zahlungsart."
+"Contact Information","Kontaktdaten"
+"PayPal did not send a phone number. Please enter it for your order.","PayPal hat keine Telefonnummer übermittelt. Bitte geben Sie sie für Ihre Bestellung ein."
+"Please enter your phone number.","Bitte geben Sie Ihre Telefonnummer ein."

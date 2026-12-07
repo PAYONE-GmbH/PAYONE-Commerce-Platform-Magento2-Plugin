@@ -25,10 +25,12 @@ use Laminas\Uri\Exception\ExceptionInterface as UriException;
 use Laminas\Uri\Http as HttpUri;
 use Magento\Checkout\Model\Session;
 use Magento\Checkout\Model\Type\Onepage;
+use Magento\Customer\Api\AddressMetadataInterface;
 use Magento\Customer\Api\Data\GroupInterface;
 use Magento\Directory\Model\RegionFactory;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\UrlInterface;
 use Magento\Payment\Gateway\Command\CommandException;
 use Magento\Payment\Gateway\Command\CommandPoolInterface;
@@ -71,6 +73,7 @@ class Checkout
      * @param ManagerInterface $eventManager
      * @param UrlInterface $url
      * @param CartBuilder $cartBuilder
+     * @param AddressMetadataInterface $addressMetadata
      */
     public function __construct(
         private readonly CommandPoolInterface $commandPool,
@@ -82,7 +85,76 @@ class Checkout
         private readonly ManagerInterface $eventManager,
         private readonly UrlInterface $url,
         private readonly CartBuilder $cartBuilder,
+        private readonly AddressMetadataInterface $addressMetadata,
     ) {
+    }
+
+    /**
+     * Returns if the billing or shipping address has no phone number (PayPal does not always send one)
+     *
+     * @param Quote $quote
+     * @return bool
+     */
+    public function isTelephoneMissing(Quote $quote): bool
+    {
+        foreach ($this->getAddresses($quote) as $address) {
+            if (trim((string)$address->getTelephone()) === '') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns if the phone number is required for addresses (customer configuration)
+     *
+     * @return bool
+     */
+    public function isTelephoneRequired(): bool
+    {
+        try {
+            return (bool)$this->addressMetadata->getAttributeMetadata('telephone')->isRequired();
+        } catch (NoSuchEntityException $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Sets the phone number entered on the review page on the addresses without one
+     *
+     * @param Quote $quote
+     * @param string $telephone
+     * @return void
+     * @throws LocalizedException if a required phone number is missing
+     */
+    private function setTelephone(Quote $quote, string $telephone): void
+    {
+        $telephone = trim($telephone);
+        if ($telephone !== '') {
+            foreach ($this->getAddresses($quote) as $address) {
+                if (trim((string)$address->getTelephone()) === '') {
+                    $address->setTelephone($telephone);
+                }
+            }
+        }
+        if ($this->isTelephoneMissing($quote) && $this->isTelephoneRequired()) {
+            throw new LocalizedException(__('Please enter your phone number.'));
+        }
+    }
+
+    /**
+     * Returns the billing address and, if the quote is not virtual, the shipping address
+     *
+     * @param Quote $quote
+     * @return Address[]
+     */
+    private function getAddresses(Quote $quote): array
+    {
+        $addresses = [$quote->getBillingAddress()];
+        if (!$quote->isVirtual()) {
+            $addresses[] = $quote->getShippingAddress();
+        }
+        return $addresses;
     }
 
     /**
@@ -355,14 +427,17 @@ class Checkout
      *
      * The payment intent is updated before if the order total changed since PayPal (e.g. shipping costs).
      * Like for the other redirect methods, the order stays in pending_payment until PAYONE authorizes the payment.
+     * PayPal does not always send a phone number: the customer enters it on the review page.
      *
      * @param Quote $quote
+     * @param string|null $telephone entered on the review page if the addresses have none
      * @return Order
      * @throws LocalizedException
      */
-    public function place(Quote $quote): Order
+    public function place(Quote $quote, ?string $telephone = null): Order
     {
         $this->assertApproved($quote);
+        $this->setTelephone($quote, (string)$telephone);
         if (!$quote->isVirtual() && !$quote->getShippingAddress()->getShippingMethod()) {
             throw new LocalizedException(__('Please choose a shipping method.'));
         }
@@ -548,6 +623,14 @@ class Checkout
             $shippingAddress->setEmail($email);
             $shippingAddress->setSameAsBilling(0);
             $shippingAddress->setCollectShippingRates(true);
+        }
+
+        // PayPal sends a phone number only if the merchant account is enabled for it
+        $telephone = $this->findValue($payPal, 'phoneNumber');
+        if (is_scalar($telephone) && trim((string)$telephone) !== '') {
+            foreach ($this->getAddresses($quote) as $address) {
+                $address->setTelephone(trim((string)$telephone));
+            }
         }
     }
 
