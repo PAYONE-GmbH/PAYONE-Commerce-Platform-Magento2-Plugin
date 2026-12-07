@@ -304,19 +304,48 @@ class CheckoutTest extends TestCase
         $this->assertTrue($checkout->isStarted($quote));
     }
 
+    public function testSdkStartTakesThePayPalOrderIdFromTheRedirectUrl(): void
+    {
+        $this->commandResults['create_payment_intent'] = [
+            'paymentIntentOutput' => [
+                'paymentIntentId' => 'a54749ff',
+                'redirectPaymentMethodSpecificOutput' => [
+                    'redirectData' => ['redirectURL' => 'https://www.sandbox.paypal.com/checkoutnow?token=8HR51472GV5547421'],
+                ],
+            ],
+        ];
+
+        $this->assertSame(['orderId' => '8HR51472GV5547421'], $this->createCheckout()->startSdk($this->createExpressQuote()));
+    }
+
+    public function testSdkStartFindsThePayPalOrderIdAnywhereInTheOutput(): void
+    {
+        $this->commandResults['create_payment_intent'] = [
+            'paymentIntentOutput' => [
+                'paymentIntentId' => 'a54749ff',
+                'paymentOutput' => ['redirectPaymentMethodSpecificOutput' => ['payPalTransactionId' => '3C679366HH908993F']],
+                'redirectPaymentMethodSpecificOutput' => [
+                    'redirectData' => ['redirectURL' => 'https://www.paypal.com/checkoutnow?token=OTHER123456'],
+                ],
+            ],
+        ];
+
+        $this->assertSame(['orderId' => '3C679366HH908993F'], $this->createCheckout()->startSdk($this->createExpressQuote()));
+    }
+
     public function testSdkStartFallsBackToTheRedirect(): void
     {
         $this->commandResults['create_payment_intent'] = [
             'paymentIntentOutput' => [
                 'paymentIntentId' => 'a54749ff',
                 'redirectPaymentMethodSpecificOutput' => [
-                    'redirectData' => ['redirectURL' => 'https://paypal.test/checkoutnow?token=EC-1'],
+                    'redirectData' => ['redirectURL' => 'https://pay.payone.test/redirect?token=EC-1'],
                 ],
             ],
         ];
 
         $this->assertSame(
-            ['redirectUrl' => 'https://paypal.test/checkoutnow?token=EC-1'],
+            ['redirectUrl' => 'https://pay.payone.test/redirect?token=EC-1'],
             $this->createCheckout()->startSdk($this->createExpressQuote())
         );
     }

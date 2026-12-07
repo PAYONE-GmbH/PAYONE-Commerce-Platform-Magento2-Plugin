@@ -21,6 +21,8 @@ declare(strict_types=1);
 
 namespace Payone\CommercePlatform\Model\Express;
 
+use Laminas\Uri\Exception\ExceptionInterface as UriException;
+use Laminas\Uri\Http as HttpUri;
 use Magento\Checkout\Model\Session;
 use Magento\Checkout\Model\Type\Onepage;
 use Magento\Customer\Api\Data\GroupInterface;
@@ -124,8 +126,8 @@ class Checkout
     /**
      * Starts PayPal Express with the PayPal JavaScript SDK: creates the payment intent with javaScriptSdkFlow
      *
-     * Returns ['orderId' => PayPal order id for the popup], or ['redirectUrl' => URL of PayPal] if PAYONE returned
-     * no PayPal order id but a redirect. A payment intent of a previous attempt is replaced.
+     * Returns ['orderId' => PayPal order id for the popup], or ['redirectUrl' => URL of PayPal] if neither PAYONE
+     * returned a PayPal order id nor the redirect URL contains one. A payment intent of a previous attempt is replaced.
      *
      * @param Quote $quote
      * @return array
@@ -134,9 +136,8 @@ class Checkout
     public function startSdk(Quote $quote): array
     {
         $output = $this->createIntent($quote, true);
-        $payPal = $output['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] ?? [];
-        $payPalOrderId = (string)($payPal['payPalTransactionId'] ?? '');
         $redirectUrl = $this->getRedirectUrl($output);
+        $payPalOrderId = $this->findPayPalOrderId($output, $redirectUrl);
         if ($payPalOrderId === '' && $redirectUrl === '') {
             throw new LocalizedException(
                 __('PayPal Express could not be started. Please try again or choose another payment method.')
@@ -189,6 +190,61 @@ class Checkout
             );
         }
         return $output;
+    }
+
+    /**
+     * Returns the PayPal order id for the popup of the JavaScript SDK, empty if there is none
+     *
+     * PAYONE returns it as payPalTransactionId (searched in the whole output, the position differs between the
+     * responses). Otherwise it is taken from the redirect URL to PayPal: the "token" parameter of
+     * https://www.paypal.com/checkoutnow?token=... is the PayPal order id.
+     *
+     * @param array $output paymentIntentOutput
+     * @param string $redirectUrl
+     * @return string
+     */
+    private function findPayPalOrderId(array $output, string $redirectUrl): string
+    {
+        $payPalOrderId = $this->findValue($output, 'payPalTransactionId');
+        if (is_scalar($payPalOrderId) && (string)$payPalOrderId !== '') {
+            return (string)$payPalOrderId;
+        }
+
+        try {
+            $uri = new HttpUri($redirectUrl);
+            $host = strtolower((string)$uri->getHost());
+            $query = $uri->getQueryAsArray();
+        } catch (UriException $e) {
+            return '';
+        }
+        if ($host !== 'paypal.com' && !str_ends_with($host, '.paypal.com')) {
+            return '';
+        }
+        $token = $query['token'] ?? '';
+        return is_string($token) && preg_match('/^[A-Z0-9-]{10,40}$/i', $token) ? $token : '';
+    }
+
+    /**
+     * Searches the data recursively for the key and returns the first value found
+     *
+     * @param array $data
+     * @param string $key
+     * @return mixed
+     */
+    private function findValue(array $data, string $key): mixed
+    {
+        foreach ($data as $dataKey => $value) {
+            if ($dataKey === $key) {
+                return $value;
+            }
+            if (is_array($value)) {
+                $result = $this->findValue($value, $key);
+                if ($result !== null) {
+                    return $result;
+                }
+            }
+        }
+        return null;
     }
 
     /**
