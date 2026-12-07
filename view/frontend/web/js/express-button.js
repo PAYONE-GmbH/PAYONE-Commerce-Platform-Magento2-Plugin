@@ -30,8 +30,7 @@ define(
          * order id → after the approval to payone_cp/express/returned (addresses from PayPal, review page). If the SDK
          * can not be loaded the link to the redirect (payone_cp/express/start) is shown instead.
          *
-         * Config: sdk (Model\PayPal\SdkConfig::getScriptConfig()), currency, sdkStartUrl, sdkApproveUrl, returnedUrl,
-         * startUrl
+         * Config: sdk (Model\PayPal\SdkConfig::getScriptConfig()), currency, sdkStartUrl, returnedUrl, startUrl
          */
         return function (config, element) {
             var containerId = element.id,
@@ -89,26 +88,26 @@ define(
             }
 
             /**
-             * Takes the PayPal data of the payment intent into the quote and continues to review/address page
+             * Forwards to the return URL of the shop after the approval in the popup
              *
-             * @returns {Promise}
+             * The payment is not completed at PayPal: Controller\Express\Returned reads the payment intent
+             * (GetPaymentIntent) and the order is completed with the PAYONE API on the review page.
+             * approved=1: approved in the popup, not cancelled. token/PayerID like PayPal's redirect back.
+             *
+             * @param {Object} data
              */
-            function approve() {
-                return new Promise(function (resolve) {
-                    $.ajax({
-                        url: config.sdkApproveUrl,
-                        type: 'POST',
-                        dataType: 'json',
-                        data: {form_key: $.mage.cookies.get('form_key')}
-                    }).always(function (response, status) {
-                        var data = status === 'success' ? response : response.responseJSON,
-                            fallback = config.returnedUrl + (config.returnedUrl.indexOf('?') === -1 ? '?' : '&')
-                                + 'approved=1';
+            function forward(data) {
+                var params = {approved: 1};
 
-                        window.location.assign(data && data.redirectUrl ? data.redirectUrl : fallback);
-                        resolve();
-                    });
-                });
+                if (data && data.orderID) {
+                    params.token = data.orderID;
+                }
+                if (data && data.payerID) {
+                    params.PayerID = data.payerID;
+                }
+                window.location.assign(
+                    config.returnedUrl + (config.returnedUrl.indexOf('?') === -1 ? '?' : '&') + $.param(params)
+                );
             }
 
             /**
@@ -131,9 +130,8 @@ define(
                         createOrder: function () {
                             return createOrder(container);
                         },
-                        onApprove: function () {
-                            // GetPaymentIntent while the PayPal flow is still running (Controller\Express\SdkApprove)
-                            return approve();
+                        onApprove: function (data) {
+                            forward(data);
                         },
                         onError: function () {
                             if (redirectUrl) {
