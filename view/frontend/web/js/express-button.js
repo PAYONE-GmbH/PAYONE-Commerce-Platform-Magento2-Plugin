@@ -119,13 +119,12 @@ define(
             function render() {
                 var container = document.getElementById(containerId);
 
-                if (!container || container.childElementCount > 0) {
+                // marked at once: render() can be called again (minicart opened) before the buttons are rendered
+                if (!container || container.childElementCount > 0 || container.dataset.payoneCpRendering) {
                     return;
                 }
+                container.dataset.payoneCpRendering = '1';
                 loadSdk(config.sdk, config.currency).then(function (paypal) {
-                    if (container.childElementCount > 0) {
-                        return null;
-                    }
                     return paypal.Buttons({
                         style: {layout: 'vertical', color: 'gold', shape: 'rect', label: 'paypal'},
                         createOrder: function () {
