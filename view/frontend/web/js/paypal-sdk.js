@@ -42,6 +42,9 @@ define(['jquery'], function ($) {
             src,
             namespace;
 
+        if (config.buyerCountry) {
+            params['buyer-country'] = config.buyerCountry;
+        }
         if (config.enableFunding) {
             params['enable-funding'] = config.enableFunding;
         }

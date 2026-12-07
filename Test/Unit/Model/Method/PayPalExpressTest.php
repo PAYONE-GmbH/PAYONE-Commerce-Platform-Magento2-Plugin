@@ -130,6 +130,7 @@ class PayPalExpressTest extends TestCase
             'locale' => 'de_DE',
             'enableFunding' => 'paylater',
             'disableFunding' => 'card,sepa',
+            'buyerCountry' => 'DE',
         ], $this->createMethod(['sdk_active' => '1', 'paylater_active' => '1', 'automatic_capture' => '1'])
             ->getFrontendConfig());
     }

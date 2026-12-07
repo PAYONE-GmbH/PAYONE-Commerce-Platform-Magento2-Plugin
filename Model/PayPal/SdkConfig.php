@@ -93,7 +93,8 @@ class SdkConfig
      * Parameters for loading the SDK in the browser
      *
      * The intent matches requiresApproval of the payment request. Pay Later: enable-funding or disable-funding.
-     * Commit: true for "Pay Now" (checkout), false for "Continue" (Express, confirmed on the review page).
+     * Commit: true for "Pay Now" (checkout), false for "Continue" (Express, confirmed on the review page). Test mode:
+     * buyer-country is the default country of the shop, PayPal only accepts it in the sandbox.
      *
      * @param bool $payLater
      * @param bool $automaticCapture
@@ -115,7 +116,7 @@ class SdkConfig
             $disabledFunding[] = 'paylater';
         }
 
-        return [
+        $config = [
             'sdk' => true,
             'clientId' => $this->getClientId($storeId),
             'merchantId' => $this->getMerchantId($storeId),
@@ -125,5 +126,13 @@ class SdkConfig
             'enableFunding' => implode(',', $enabledFunding),
             'disableFunding' => implode(',', $disabledFunding),
         ];
+        if (!$this->generalConfig->isLiveMode($storeId)) {
+            // only for the PayPal sandbox: funding sources like "Pay Later" are offered for the shop's country
+            $country = (string)$this->generalConfig->getValue('general/country/default', $storeId);
+            if ($country !== '') {
+                $config['buyerCountry'] = strtoupper($country);
+            }
+        }
+        return $config;
     }
 }

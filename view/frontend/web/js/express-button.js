@@ -103,7 +103,7 @@ define(
                         return null;
                     }
                     return paypal.Buttons({
-                        style: {layout: 'horizontal', color: 'gold', shape: 'rect', label: 'paypal', tagline: false},
+                        style: {layout: 'vertical', color: 'gold', shape: 'rect', label: 'paypal'},
                         createOrder: function () {
                             return createOrder(container);
                         },

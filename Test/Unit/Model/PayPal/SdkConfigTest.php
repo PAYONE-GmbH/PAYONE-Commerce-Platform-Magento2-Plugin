@@ -51,6 +51,11 @@ class SdkConfigTest extends TestCase
                 return $methodCode === 'payone_cp_paypal' && $field === 'sdk_merchant_id' ? $this->merchantId : null;
             }
 
+            public function getValue(string $path, int|string|null $store = null): mixed
+            {
+                return $path === 'general/country/default' ? 'de' : null;
+            }
+
             public function getLocale(int|string|null $store = null): string
             {
                 return 'de_DE';
@@ -93,6 +98,7 @@ class SdkConfigTest extends TestCase
             'locale' => 'de_DE',
             'enableFunding' => 'paylater',
             'disableFunding' => 'card,sepa',
+            'buyerCountry' => 'DE',
         ], self::create(false)->getScriptConfig(true, false, true));
     }
 
@@ -106,5 +112,6 @@ class SdkConfigTest extends TestCase
         $this->assertFalse($config['commit']);
         $this->assertSame('', $config['enableFunding']);
         $this->assertSame('card,sepa,paylater', $config['disableFunding']);
+        $this->assertArrayNotHasKey('buyerCountry', $config);
     }
 }

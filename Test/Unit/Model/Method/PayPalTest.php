@@ -132,6 +132,7 @@ class PayPalTest extends TestCase
             'locale' => 'de_DE',
             'enableFunding' => 'paylater',
             'disableFunding' => 'card,sepa',
+            'buyerCountry' => 'DE',
         ], $this->createMethod(false, self::SDK_CONFIG)->getFrontendConfig());
     }
 
