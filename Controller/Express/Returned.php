@@ -39,8 +39,7 @@ use Psr\Log\LoggerInterface;
  *
  * Approved: email and addresses of PayPal are taken into the quote, then the review page. Cancelled: back to the cart.
  * After the popup of the PayPal JavaScript SDK the parameter approved=1 is set (onApprove): if the payment intent has
- * no PayPal data then, the customer is sent to PayPal with the redirect of the same payment intent instead of
- * treating the approval as cancellation.
+ * no PayPal data then, an error is shown in the cart (no second redirect to PayPal).
  * Like payone_cp/onepage/returned also reachable by POST without form key - it only reads the payment intent.
  */
 class Returned implements HttpGetActionInterface, HttpPostActionInterface, CsrfAwareActionInterface
@@ -102,12 +101,7 @@ class Returned implements HttpGetActionInterface, HttpPostActionInterface, CsrfA
         } catch (PayPalDataMissingException $e) {
             $this->logger->warning(
                 'PAYONE PayPal Express: approved in the PayPal popup, but the payment intent contains no PayPal data'
-                . ($e->getRedirectUrl() !== '' ? ' - redirecting to PayPal' : '')
             );
-            if ($e->getRedirectUrl() !== '') {
-                $this->messageManager->addNoticeMessage(__('Please confirm the payment at PayPal once more.'));
-                return $this->resultRedirectFactory->create()->setUrl($e->getRedirectUrl());
-            }
             $this->messageManager->addErrorMessage($e->getMessage());
         } catch (LocalizedException $e) {
             $this->messageManager->addErrorMessage($e->getMessage());

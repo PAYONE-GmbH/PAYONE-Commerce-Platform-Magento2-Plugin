@@ -276,29 +276,15 @@ class ExpressControllersTest extends TestCase
         (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger, $request))->execute();
     }
 
-    public function testReturnedWithoutPayPalDataAfterPopupApprovalRedirectsToPayPal(): void
-    {
-        $this->checkout->method('returnFromPayPal')->willThrowException(
-            new PayPalDataMissingException(__('No data'), 'https://www.sandbox.paypal.com/checkoutnow?token=5O1')
-        );
-        $this->messageManager->expects($this->once())->method('addNoticeMessage');
-        $this->messageManager->expects($this->never())->method('addErrorMessage');
-        $this->redirect->expects($this->once())->method('setUrl')
-            ->with('https://www.sandbox.paypal.com/checkoutnow?token=5O1')->willReturnSelf();
-        $logger = $this->createMock(LoggerInterface::class);
-        $logger->expects($this->once())->method('warning');
-
-        $request = $this->createRequest(['approved' => '1']);
-        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger, $request))->execute();
-    }
-
-    public function testReturnedWithoutPayPalDataAndWithoutRedirectUrlToCart(): void
+    public function testReturnedWithoutPayPalDataAfterPopupApprovalToCartWithoutRedirectToPayPal(): void
     {
         $this->checkout->method('returnFromPayPal')->willThrowException(new PayPalDataMissingException(__('No data')));
         $this->messageManager->expects($this->once())->method('addErrorMessage');
+        $this->redirect->expects($this->never())->method('setUrl');
         $this->expectRedirectPath('checkout/cart');
 
-        $logger = $this->createStub(LoggerInterface::class);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('warning');
         $request = $this->createRequest(['approved' => '1']);
         (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger, $request))->execute();
     }

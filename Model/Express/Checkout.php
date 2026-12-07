@@ -322,13 +322,13 @@ class Checkout
         $output = $this->createIntent($quote, true);
         $redirectUrl = $this->getRedirectUrl($output);
         $payPalOrderId = $this->findPayPalOrderId($output, $redirectUrl);
-        if ($payPalOrderId === '' && $redirectUrl === '') {
+        if ($payPalOrderId === '') {
             throw new LocalizedException(
                 __('PayPal Express could not be started. Please try again or choose another payment method.')
             );
         }
         $this->storeIntent($quote, $output);
-        return $payPalOrderId !== '' ? ['orderId' => $payPalOrderId] : ['redirectUrl' => $redirectUrl];
+        return ['orderId' => $payPalOrderId];
     }
 
     /**
@@ -455,9 +455,6 @@ class Checkout
         $payment->setAdditionalInformation(PayPalExpress::KEY_PAYMENT_INTENT_ID, (string)$output['paymentIntentId']);
         $payment->setAdditionalInformation(PayPalExpress::KEY_INTENT_PAYMENT_ID, (string)($output['paymentId'] ?? ''));
         $payment->setAdditionalInformation(PayPalExpress::KEY_INTENT_AMOUNT, $this->getAmountKey($quote));
-        if ($this->getRedirectUrl($output) !== '') {
-            $payment->setAdditionalInformation(PayPalExpress::KEY_REDIRECT_URL, $this->getRedirectUrl($output));
-        }
         $this->quoteRepository->save($quote);
     }
 
@@ -502,14 +499,13 @@ class Checkout
         }
 
         if (!$this->hasPayPalData($payPal)) {
+            $this->cancel($quote);
             if ($approvedInPopup) {
-                // not a cancellation: the customer approved, PAYONE has no data (yet) - keep the payment intent
+                // approved in the popup, but PAYONE has no data: no second redirect to PayPal, start again
                 throw new PayPalDataMissingException(
-                    __('PayPal has not yet sent the PayPal Express data. Please try again.'),
-                    (string)$payment->getAdditionalInformation(PayPalExpress::KEY_REDIRECT_URL)
+                    __('PayPal has not yet sent the PayPal Express data. Please try again.')
                 );
             }
-            $this->cancel($quote);
             return false;
         }
         if ((string)$payment->getAdditionalInformation(PayPalExpress::KEY_INTENT_PAYMENT_ID) === '') {
@@ -788,7 +784,6 @@ class Checkout
         $payment->unsAdditionalInformation(PayPalExpress::KEY_INTENT_PAYMENT_ID);
         $payment->unsAdditionalInformation(PayPalExpress::KEY_INTENT_AMOUNT);
         $payment->unsAdditionalInformation(PayPalExpress::KEY_APPROVED);
-        $payment->unsAdditionalInformation(PayPalExpress::KEY_REDIRECT_URL);
     }
 
     /**

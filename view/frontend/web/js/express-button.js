@@ -34,8 +34,7 @@ define(
          * startUrl
          */
         return function (config, element) {
-            var containerId = element.id,
-                redirectUrl = null;
+            var containerId = element.id;
 
             /**
              * Shows the link to the redirect instead of the buttons
@@ -65,7 +64,6 @@ define(
              * @returns {Promise<string>}
              */
             function createOrder(container) {
-                redirectUrl = null;
                 $(container).siblings('.payone-cp-express-error').addClass('payone-cp-express-hidden');
 
                 return new Promise(function (resolve, reject) {
@@ -79,7 +77,7 @@ define(
                             resolve(response.orderId);
                             return;
                         }
-                        redirectUrl = response && response.redirectUrl ? response.redirectUrl : config.startUrl;
+                        showError(container);
                         reject(new Error('No PayPal order id'));
                     }).fail(function (xhr) {
                         showError(container, xhr.responseJSON && xhr.responseJSON.error);
@@ -165,9 +163,8 @@ define(
                             forward(data);
                         },
                         onError: function () {
-                            if (redirectUrl) {
-                                window.location.assign(redirectUrl);
-                            }
+                            // no redirect to PayPal: the error is shown at the buttons
+                            showError(container);
                         }
                     }).render(container);
                 }).catch(function () {
