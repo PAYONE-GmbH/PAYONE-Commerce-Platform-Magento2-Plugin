@@ -162,7 +162,8 @@ class CheckoutTest extends TestCase
             $url,
             new CartBuilder(new AmountConverter(), new LineItemsBuilder(new AmountConverter())),
             $this->createAddressMetadata(),
-            $this->createDirectoryHelper()
+            $this->createDirectoryHelper(),
+            [0, 0]
         );
     }
 
@@ -634,6 +635,29 @@ class CheckoutTest extends TestCase
         $this->assertSame([], $quote->getPayment()->getAdditionalInformation());
     }
 
+    public function testReturnAfterPopupApprovalReadsTheIntentAgainUntilThePayPalDataArrived(): void
+    {
+        $reads = 0;
+        $this->commandResults['get_payment_intent'] = static function () use (&$reads) {
+            $reads++;
+            $intent = ['paymentIntentId' => 'a54749ff', 'paymentId' => 'PP2000A6CC1A9R00'];
+            if ($reads < 2) {
+                return $intent;
+            }
+            $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] = [
+                'customerAccount' => ['emailAddress' => 'paypal@example.com', 'firstName' => 'John', 'surname' => 'Doe'],
+                'shippingAddress' => ['street' => 'Coral Avenue 3', 'zip' => '24103', 'city' => 'Kiel', 'countryCode' => 'DE'],
+            ];
+            return $intent;
+        };
+        $quote = $this->createExpressQuote(self::INTENT_STARTED, [], $this->createShippingAddress(['flatrate_flatrate']));
+
+        $this->assertTrue($this->createCheckout()->returnFromPayPal($quote, true));
+
+        $this->assertSame(2, $reads);
+        $this->assertTrue($quote->getPayment()->getAdditionalInformation(PayPalExpress::KEY_APPROVED));
+    }
+
     public function testReturnAfterPopupApprovalWithoutPayPalDataKeepsTheIntent(): void
     {
         $reads = 0;
@@ -651,7 +675,7 @@ class CheckoutTest extends TestCase
             $this->assertSame('https://paypal.test/checkoutnow?token=5O1', $e->getRedirectUrl());
         }
 
-        $this->assertSame(1, $reads); // no repeated reads: PAYONE gets the data only on the redirect way
+        $this->assertSame(3, $reads); // first read and two spaced further reads
         $this->assertSame('payone_cp_paypalexpress', $quote->getPayment()->getMethod());
         $this->assertSame($started, $quote->getPayment()->getAdditionalInformation());
     }

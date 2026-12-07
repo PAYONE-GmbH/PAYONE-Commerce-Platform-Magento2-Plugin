@@ -76,6 +76,7 @@ class Checkout
      * @param CartBuilder $cartBuilder
      * @param AddressMetadataInterface $addressMetadata
      * @param DirectoryHelper $directoryHelper
+     * @param int[] $popupReadDelays microseconds before each further GetPaymentIntent after the popup approval
      */
     public function __construct(
         private readonly CommandPoolInterface $commandPool,
@@ -89,6 +90,7 @@ class Checkout
         private readonly CartBuilder $cartBuilder,
         private readonly AddressMetadataInterface $addressMetadata,
         private readonly DirectoryHelper $directoryHelper,
+        private readonly array $popupReadDelays = [2000000, 3000000],
     ) {
     }
 
@@ -462,9 +464,10 @@ class Checkout
     /**
      * Customer returned from PayPal: takes email and addresses of the payment intent into the quote
      *
-     * After the approval in the popup of the JavaScript SDK PAYONE has no PayPal data in the payment intent (it only
-     * gets them on the redirect way back from PayPal): the customer is sent to PayPal with the redirect URL of the
-     * same payment intent then (PayPalDataMissingException), not treated as cancelled.
+     * After the approval in the popup of the JavaScript SDK the first GetPaymentIntent makes PAYONE fetch the data
+     * from PayPal, they can be missing in its response: the intent is read again after 2 and 5 seconds. Without data
+     * the customer is sent to PayPal with the redirect URL of the same payment intent (PayPalDataMissingException),
+     * not treated as cancelled.
      *
      * @param Quote $quote
      * @param bool $approvedInPopup the PayPal JavaScript SDK reported the approval (onApprove)
@@ -480,6 +483,17 @@ class Checkout
 
         $intent = $this->readIntent($quote);
         $payPal = $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] ?? [];
+        // GetPaymentIntent makes PAYONE fetch the data from PayPal, a later call returns them: few, spaced calls
+        foreach ($approvedInPopup ? $this->popupReadDelays : [] as $delay) {
+            if ($this->hasPayPalData($payPal)) {
+                break;
+            }
+            if ($delay > 0) {
+                usleep((int)$delay); // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            }
+            $intent = $this->readIntent($quote);
+            $payPal = $intent['redirectPaymentMethodSpecificOutput']['paymentProduct840SpecificOutput'] ?? [];
+        }
 
         $payment = $quote->getPayment();
         $paymentId = (string)($intent['paymentId'] ?? '');
