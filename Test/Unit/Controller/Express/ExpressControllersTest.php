@@ -36,8 +36,10 @@ use Magento\Framework\View\Page\Title;
 use Magento\Framework\View\Result\Page;
 use Magento\Framework\View\Result\PageFactory;
 use Magento\Quote\Model\Quote;
+use Payone\CommercePlatform\Controller\Express\Address;
 use Payone\CommercePlatform\Controller\Express\PlaceOrder;
 use Payone\CommercePlatform\Controller\Express\Returned;
+use Payone\CommercePlatform\Controller\Express\SaveAddress;
 use Payone\CommercePlatform\Controller\Express\Review;
 use Payone\CommercePlatform\Controller\Express\SaveShippingMethod;
 use Payone\CommercePlatform\Controller\Express\SdkStart;
@@ -188,9 +190,21 @@ class ExpressControllersTest extends TestCase
     public function testReturnedApprovedToReview(): void
     {
         $this->checkout->method('returnFromPayPal')->willReturn(true);
+        $this->checkout->method('isAddressComplete')->willReturn(true);
         $this->expectRedirectPath('payone_cp/express/review');
 
         (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $this->createStub(LoggerInterface::class)))->execute();
+    }
+
+    public function testReturnedWithIncompleteAddressToTheAddressPage(): void
+    {
+        $this->checkout->method('returnFromPayPal')->willReturn(true);
+        $this->checkout->method('isAddressComplete')->willReturn(false);
+        $this->messageManager->expects($this->once())->method('addNoticeMessage');
+        $this->expectRedirectPath('payone_cp/express/address');
+
+        $logger = $this->createStub(LoggerInterface::class);
+        (new Returned($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger))->execute();
     }
 
     public function testReturnedCancelledToCart(): void
@@ -218,6 +232,7 @@ class ExpressControllersTest extends TestCase
         $quote->method('hasItems')->willReturn(true);
         $session->method('getQuote')->willReturn($quote);
         $this->checkout->method('isApproved')->with($quote)->willReturn(true);
+        $this->checkout->method('isAddressComplete')->with($quote)->willReturn(true);
         $title = $this->createMock(Title::class);
         $title->expects($this->once())->method('set');
         $config = $this->createStub(Config::class);
@@ -263,7 +278,7 @@ class ExpressControllersTest extends TestCase
 
     public function testPlaceOrderToStatusCheck(): void
     {
-        $this->checkout->expects($this->once())->method('place')->with($this->quote, '0170 555');
+        $this->checkout->expects($this->once())->method('place')->with($this->quote);
         $this->session->method('getPayoneCpRedirectUrl')->willReturn(null);
         $this->expectRedirectPath('payone_cp/onepage/returned');
 
@@ -295,5 +310,90 @@ class ExpressControllersTest extends TestCase
         $this->expectRedirectPath('payone_cp/express/review');
 
         $this->createPlaceOrder()->execute();
+    }
+
+    public function testReviewWithIncompleteAddressToTheAddressPage(): void
+    {
+        $session = $this->createPartialMockWithReflection(Session::class, ['getQuote']);
+        $quote = $this->createStub(Quote::class);
+        $quote->method('hasItems')->willReturn(true);
+        $session->method('getQuote')->willReturn($quote);
+        $this->checkout->method('isApproved')->willReturn(true);
+        $this->checkout->method('isAddressComplete')->willReturn(false);
+        $this->expectRedirectPath('payone_cp/express/address');
+
+        $pageFactory = $this->createStub(PageFactory::class);
+        (new Review($session, $this->checkout, $pageFactory, $this->redirectFactory, $this->messageManager))->execute();
+    }
+
+    public function testAddressPageWithoutApprovalToCart(): void
+    {
+        $this->checkout->method('isApproved')->willReturn(false);
+        $this->expectRedirectPath('checkout/cart');
+
+        $pageFactory = $this->createStub(PageFactory::class);
+        (new Address($this->session, $this->checkout, $pageFactory, $this->redirectFactory, $this->messageManager))
+            ->execute();
+    }
+
+    public function testAddressPageIsShown(): void
+    {
+        $session = $this->createPartialMockWithReflection(Session::class, ['getQuote']);
+        $quote = $this->createStub(Quote::class);
+        $quote->method('hasItems')->willReturn(true);
+        $session->method('getQuote')->willReturn($quote);
+        $this->checkout->method('isApproved')->willReturn(true);
+        $title = $this->createMock(Title::class);
+        $title->expects($this->once())->method('set');
+        $config = $this->createStub(Config::class);
+        $config->method('getTitle')->willReturn($title);
+        $page = $this->createStub(Page::class);
+        $page->method('getConfig')->willReturn($config);
+        $pageFactory = $this->createStub(PageFactory::class);
+        $pageFactory->method('create')->willReturn($page);
+
+        $controller = new Address($session, $this->checkout, $pageFactory, $this->redirectFactory, $this->messageManager);
+        $this->assertSame($page, $controller->execute());
+    }
+
+    private function createSaveAddress(array $params): SaveAddress
+    {
+        return new SaveAddress(
+            $this->createRequest($params),
+            $this->session,
+            $this->checkout,
+            $this->redirectFactory,
+            $this->messageManager,
+            $this->createStub(LoggerInterface::class)
+        );
+    }
+
+    public function testSaveAddressWithOwnShippingAddress(): void
+    {
+        $this->checkout->expects($this->once())->method('saveAddresses')
+            ->with($this->quote, ['city' => 'Kiel'], ['city' => 'Berlin']);
+        $this->expectRedirectPath('payone_cp/express/review');
+
+        $this->createSaveAddress(['billing' => ['city' => 'Kiel'], 'shipping' => ['city' => 'Berlin']])->execute();
+    }
+
+    public function testSaveAddressSameAsBilling(): void
+    {
+        $this->checkout->expects($this->once())->method('saveAddresses')
+            ->with($this->quote, ['city' => 'Kiel'], null);
+        $this->expectRedirectPath('payone_cp/express/review');
+
+        $this->createSaveAddress(
+            ['billing' => ['city' => 'Kiel'], 'shipping' => ['city' => 'Berlin'], 'same_as_billing' => '1']
+        )->execute();
+    }
+
+    public function testSaveAddressErrorBackToTheAddressPage(): void
+    {
+        $this->checkout->method('saveAddresses')->willThrowException(new LocalizedException(__('Missing')));
+        $this->messageManager->expects($this->once())->method('addErrorMessage')->with('Missing');
+        $this->expectRedirectPath('payone_cp/express/address');
+
+        $this->createSaveAddress(['billing' => ['city' => '']])->execute();
     }
 }

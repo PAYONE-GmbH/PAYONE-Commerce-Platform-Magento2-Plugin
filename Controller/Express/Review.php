@@ -65,6 +65,11 @@ class Review implements HttpGetActionInterface
             return $this->resultRedirectFactory->create()->setPath('checkout/cart');
         }
 
+        if (!$this->checkout->isAddressComplete($quote)) {
+            $this->messageManager->addNoticeMessage(__('Please complete your address.'));
+            return $this->resultRedirectFactory->create()->setPath('payone_cp/express/address');
+        }
+
         $page = $this->resultPageFactory->create();
         $page->getConfig()->getTitle()->set(__('Review Order'));
         return $page;

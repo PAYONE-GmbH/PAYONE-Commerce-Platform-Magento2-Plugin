@@ -75,11 +75,7 @@ class PlaceOrder implements HttpPostActionInterface
         }
 
         try {
-            $telephone = $this->request->getParam('telephone');
-            $this->checkout->place(
-                $this->checkoutSession->getQuote(),
-                is_string($telephone) ? $telephone : null
-            );
+            $this->checkout->place($this->checkoutSession->getQuote());
         } catch (LocalizedException $e) {
             $this->messageManager->addErrorMessage($e->getMessage());
             return $this->resultRedirectFactory->create()->setPath('payone_cp/express/review');

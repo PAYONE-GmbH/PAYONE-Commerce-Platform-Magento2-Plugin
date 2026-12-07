@@ -81,7 +81,14 @@ class Returned implements HttpGetActionInterface, HttpPostActionInterface, CsrfA
     public function execute(): Redirect
     {
         try {
-            if ($this->checkout->returnFromPayPal($this->checkoutSession->getQuote())) {
+            $quote = $this->checkoutSession->getQuote();
+            if ($this->checkout->returnFromPayPal($quote)) {
+                if (!$this->checkout->isAddressComplete($quote)) {
+                    $this->messageManager->addNoticeMessage(
+                        __('PayPal did not send all address data. Please complete your address.')
+                    );
+                    return $this->resultRedirectFactory->create()->setPath('payone_cp/express/address');
+                }
                 return $this->resultRedirectFactory->create()->setPath('payone_cp/express/review');
             }
             $this->messageManager->addNoticeMessage(__('PayPal Express was cancelled.'));

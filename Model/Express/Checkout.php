@@ -27,6 +27,7 @@ use Magento\Checkout\Model\Session;
 use Magento\Checkout\Model\Type\Onepage;
 use Magento\Customer\Api\AddressMetadataInterface;
 use Magento\Customer\Api\Data\GroupInterface;
+use Magento\Directory\Helper\Data as DirectoryHelper;
 use Magento\Directory\Model\RegionFactory;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Exception\LocalizedException;
@@ -74,6 +75,7 @@ class Checkout
      * @param UrlInterface $url
      * @param CartBuilder $cartBuilder
      * @param AddressMetadataInterface $addressMetadata
+     * @param DirectoryHelper $directoryHelper
      */
     public function __construct(
         private readonly CommandPoolInterface $commandPool,
@@ -86,23 +88,8 @@ class Checkout
         private readonly UrlInterface $url,
         private readonly CartBuilder $cartBuilder,
         private readonly AddressMetadataInterface $addressMetadata,
+        private readonly DirectoryHelper $directoryHelper,
     ) {
-    }
-
-    /**
-     * Returns if the billing or shipping address has no phone number (PayPal does not always send one)
-     *
-     * @param Quote $quote
-     * @return bool
-     */
-    public function isTelephoneMissing(Quote $quote): bool
-    {
-        foreach ($this->getAddresses($quote) as $address) {
-            if (trim((string)$address->getTelephone()) === '') {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -120,26 +107,149 @@ class Checkout
     }
 
     /**
-     * Sets the phone number entered on the review page on the addresses without one
+     * Returns if billing and shipping address have all required fields - PayPal does not always send all of them
+     * (e.g. the phone number)
      *
      * @param Quote $quote
-     * @param string $telephone
-     * @return void
-     * @throws LocalizedException if a required phone number is missing
+     * @return bool
      */
-    private function setTelephone(Quote $quote, string $telephone): void
+    public function isAddressComplete(Quote $quote): bool
     {
-        $telephone = trim($telephone);
-        if ($telephone !== '') {
-            foreach ($this->getAddresses($quote) as $address) {
-                if (trim((string)$address->getTelephone()) === '') {
-                    $address->setTelephone($telephone);
-                }
+        foreach ($this->getAddresses($quote) as $address) {
+            $street = (array)$address->getStreet();
+            $data = [
+                'firstname' => $address->getFirstname(),
+                'lastname' => $address->getLastname(),
+                'street' => [(string)($street[0] ?? '')],
+                'postcode' => $address->getPostcode(),
+                'city' => $address->getCity(),
+                'country_id' => $address->getCountryId(),
+                'region' => $address->getData('region_id') ?: $address->getData('region'),
+                'telephone' => $address->getTelephone(),
+            ];
+            if ($this->getMissingFields($data) !== []) {
+                return false;
             }
         }
-        if ($this->isTelephoneMissing($quote) && $this->isTelephoneRequired()) {
-            throw new LocalizedException(__('Please enter your phone number.'));
+        return true;
+    }
+
+    /**
+     * Saves the addresses edited on the address page (payone_cp/express/address)
+     *
+     * Fields: firstname, lastname, company, street (array), postcode, city, country_id, region, telephone. Without
+     * shipping data the shipping address is the billing address. The shipping rates are collected again for the
+     * new address.
+     *
+     * @param Quote $quote
+     * @param array $billingData
+     * @param array|null $shippingData null: same as billing
+     * @return void
+     * @throws LocalizedException if a required field is missing
+     */
+    public function saveAddresses(Quote $quote, array $billingData, ?array $shippingData): void
+    {
+        $this->assertApproved($quote);
+        $billingData = $this->normalizeAddressData($billingData);
+        $shippingData = $shippingData === null ? null : $this->normalizeAddressData($shippingData);
+        $missing = $this->getMissingFields($billingData);
+        if (!$quote->isVirtual() && $shippingData !== null) {
+            $missing = array_merge($missing, $this->getMissingFields($shippingData));
         }
+        if ($missing !== []) {
+            throw new LocalizedException(__('Please fill in all required fields of the address.'));
+        }
+
+        $this->setAddressData($quote->getBillingAddress(), $billingData);
+        if (!$quote->isVirtual()) {
+            $shippingAddress = $quote->getShippingAddress();
+            $this->setAddressData($shippingAddress, $shippingData ?? $billingData);
+            $shippingAddress->setSameAsBilling($shippingData === null ? 1 : 0);
+            $shippingAddress->setCollectShippingRates(true);
+            $shippingAddress->removeAllShippingRates();
+        }
+
+        $quote->setTotalsCollectedFlag(false);
+        $quote->collectTotals();
+        if (!$quote->isVirtual()) {
+            $this->preselectShippingMethod($quote);
+        }
+        $this->quoteRepository->save($quote);
+    }
+
+    /**
+     * Trims the address fields of the address page
+     *
+     * @param array $data
+     * @return array
+     */
+    private function normalizeAddressData(array $data): array
+    {
+        $street = array_values(array_filter(
+            array_map(static fn ($line) => trim((string)$line), (array)($data['street'] ?? [])),
+            static fn (string $line) => $line !== ''
+        ));
+        $normalized = ['street' => $street];
+        $fields = ['firstname', 'lastname', 'company', 'postcode', 'city', 'country_id', 'region', 'telephone'];
+        foreach ($fields as $key) {
+            $normalized[$key] = is_scalar($data[$key] ?? null) ? trim((string)$data[$key]) : '';
+        }
+        $normalized['country_id'] = strtoupper($normalized['country_id']);
+        return $normalized;
+    }
+
+    /**
+     * Returns the required fields that are empty
+     *
+     * Zip and region depend on the country (directory configuration), the phone number on the customer configuration.
+     *
+     * @param array $data
+     * @return string[]
+     */
+    private function getMissingFields(array $data): array
+    {
+        $countryId = strtoupper(trim((string)($data['country_id'] ?? '')));
+        $required = ['firstname', 'lastname', 'street', 'city', 'country_id'];
+        if ($countryId === '' || !$this->directoryHelper->isZipCodeOptional($countryId)) {
+            $required[] = 'postcode';
+        }
+        if ($countryId !== '' && $this->directoryHelper->isRegionRequired($countryId)) {
+            $required[] = 'region';
+        }
+        if ($this->isTelephoneRequired()) {
+            $required[] = 'telephone';
+        }
+
+        $missing = [];
+        foreach ($required as $field) {
+            $value = $field === 'street' ? (string)(((array)($data['street'] ?? []))[0] ?? '') : ($data[$field] ?? '');
+            if (trim((string)$value) === '') {
+                $missing[] = $field;
+            }
+        }
+        return $missing;
+    }
+
+    /**
+     * Sets the fields of the address page on a quote address
+     *
+     * @param Address $address
+     * @param array $data normalized
+     * @return void
+     */
+    private function setAddressData(Address $address, array $data): void
+    {
+        $address->setCustomerAddressId(null);
+        $address->setSaveInAddressBook(0);
+        $address->setFirstname($data['firstname']);
+        $address->setLastname($data['lastname']);
+        $address->setCompany($data['company'] !== '' ? $data['company'] : null);
+        $address->setStreet($data['street']);
+        $address->setPostcode($data['postcode']);
+        $address->setCity($data['city']);
+        $address->setCountryId($data['country_id']);
+        $address->setTelephone($data['telephone'] !== '' ? $data['telephone'] : null);
+        $this->setRegion($address, $data['region'], $data['country_id']);
     }
 
     /**
@@ -427,17 +537,18 @@ class Checkout
      *
      * The payment intent is updated before if the order total changed since PayPal (e.g. shipping costs).
      * Like for the other redirect methods, the order stays in pending_payment until PAYONE authorizes the payment.
-     * PayPal does not always send a phone number: the customer enters it on the review page.
+     * The addresses must be complete (Model\Express\Checkout::isAddressComplete(), address page otherwise).
      *
      * @param Quote $quote
-     * @param string|null $telephone entered on the review page if the addresses have none
      * @return Order
      * @throws LocalizedException
      */
-    public function place(Quote $quote, ?string $telephone = null): Order
+    public function place(Quote $quote): Order
     {
         $this->assertApproved($quote);
-        $this->setTelephone($quote, (string)$telephone);
+        if (!$this->isAddressComplete($quote)) {
+            throw new LocalizedException(__('Please complete your address.'));
+        }
         if (!$quote->isVirtual() && !$quote->getShippingAddress()->getShippingMethod()) {
             throw new LocalizedException(__('Please choose a shipping method.'));
         }
@@ -718,6 +829,10 @@ class Checkout
         }
         $region = $this->regionFactory->create();
         $region->loadByCode($state, $countryId);
+        if (!$region->getId()) {
+            $region = $this->regionFactory->create();
+            $region->loadByName($state, $countryId);
+        }
         if ($region->getId()) {
             $address->setRegionId((int)$region->getId());
             $address->setRegion((string)$region->getName());

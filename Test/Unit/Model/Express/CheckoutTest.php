@@ -26,6 +26,7 @@ use Magento\Customer\Api\AddressMetadataInterface;
 use Magento\Customer\Api\Data\AttributeMetadataInterface;
 use Magento\Customer\Api\Data\GroupInterface;
 use Magento\Directory\Model\Region;
+use Magento\Directory\Helper\Data as DirectoryHelper;
 use Magento\Directory\Model\RegionFactory;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Exception\LocalizedException;
@@ -67,6 +68,18 @@ class CheckoutTest extends TestCase
     use OrderMockTrait;
     use PaymentMethodTrait;
     use QuoteMockTrait;
+
+    /**
+     * Address with all required fields (phone number not required by default)
+     */
+    private const COMPLETE_ADDRESS = [
+        'firstname' => 'John',
+        'lastname' => 'Doe',
+        'street' => 'Main Street 1',
+        'postcode' => '24103',
+        'city' => 'Kiel',
+        'country_id' => 'DE',
+    ];
 
     private const INTENT_STARTED = [
         PayPalExpress::KEY_PAYMENT_INTENT_ID => 'a54749ff',
@@ -144,8 +157,17 @@ class CheckoutTest extends TestCase
             $this->eventManager,
             $url,
             new CartBuilder(new AmountConverter(), new LineItemsBuilder(new AmountConverter())),
-            $this->createAddressMetadata()
+            $this->createAddressMetadata(),
+            $this->createDirectoryHelper()
         );
+    }
+
+    private function createDirectoryHelper(): DirectoryHelper
+    {
+        $helper = $this->createStub(DirectoryHelper::class);
+        $helper->method('isZipCodeOptional')->willReturnCallback(static fn (string $country) => $country === 'IE');
+        $helper->method('isRegionRequired')->willReturnCallback(static fn (string $country) => $country === 'US');
+        return $helper;
     }
 
     /**
@@ -226,7 +248,7 @@ class CheckoutTest extends TestCase
         }
         $address = $this->createQuoteAddress(
             $data,
-            ['getGroupedAllShippingRates', 'collectShippingRates', 'getShippingRateByCode']
+            ['getGroupedAllShippingRates', 'collectShippingRates', 'getShippingRateByCode', 'removeAllShippingRates']
         );
         $address->method('getGroupedAllShippingRates')->willReturn($rates ? ['carrier' => $rates] : []);
         $address->method('collectShippingRates')->willReturnSelf();
@@ -567,7 +589,6 @@ class CheckoutTest extends TestCase
 
         $this->assertSame('+49 431 99', $billingAddress->getTelephone());
         $this->assertSame('+49 431 99', $shippingAddress->getTelephone());
-        $this->assertFalse($checkout->isTelephoneMissing($quote));
     }
 
     public function testReturnOfLoggedInCustomerKeepsTheCustomerEmail(): void
@@ -640,8 +661,8 @@ class CheckoutTest extends TestCase
 
     public function testPlaceUpdatesTheChangedAmountAndPlacesAGuestOrder(): void
     {
-        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate']);
-        $billingAddress = $this->createQuoteAddress(['firstname' => 'John', 'lastname' => 'Doe', 'email' => 'john@example.com']);
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate'] + self::COMPLETE_ADDRESS);
+        $billingAddress = $this->createQuoteAddress(['email' => 'john@example.com'] + self::COMPLETE_ADDRESS);
         $quote = $this->createExpressQuote(
             self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true],
             ['grand_total' => 35.00, 'customer_email' => 'john@example.com'],
@@ -682,7 +703,8 @@ class CheckoutTest extends TestCase
         $quote = $this->createExpressQuote(
             self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true],
             ['customer_id' => 5],
-            $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate'])
+            $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate'] + self::COMPLETE_ADDRESS),
+            $this->createQuoteAddress(self::COMPLETE_ADDRESS)
         );
         $this->quoteManagement = $this->createStub(QuoteManagement::class);
         $this->quoteManagement->method('submit')->willReturn($this->createOrder());
@@ -694,45 +716,125 @@ class CheckoutTest extends TestCase
         $this->assertNull($quote->getCustomerIsGuest());
     }
 
-    public function testPlaceNeedsARequiredPhoneNumber(): void
+    public function testPlaceNeedsACompleteAddress(): void
     {
         $this->telephoneRequired = true;
         $quote = $this->createExpressQuote(
             self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true],
             ['customer_id' => 5],
-            $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate'])
+            $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate'] + self::COMPLETE_ADDRESS),
+            $this->createQuoteAddress(self::COMPLETE_ADDRESS)
         );
         $this->quoteManagement = $this->createMock(QuoteManagement::class);
         $this->quoteManagement->expects($this->never())->method('submit');
         $checkout = $this->createCheckout();
 
-        $this->assertTrue($checkout->isTelephoneMissing($quote));
         $this->expectException(LocalizedException::class);
-        $this->expectExceptionMessage('Please enter your phone number.');
-        $checkout->place($quote, ' ');
+        $this->expectExceptionMessage('Please complete your address.');
+        $checkout->place($quote);
     }
 
-    public function testPlaceSetsTheEnteredPhoneNumber(): void
+    public function testAddressCompleteness(): void
+    {
+        $checkout = $this->createCheckout();
+        $complete = fn (array $billing, array $shipping = self::COMPLETE_ADDRESS) => $checkout->isAddressComplete(
+            $this->createExpressQuote(
+                self::INTENT_STARTED,
+                [],
+                $this->createShippingAddress([], $shipping),
+                $this->createQuoteAddress($billing)
+            )
+        );
+
+        $this->assertTrue($complete(self::COMPLETE_ADDRESS));
+        $this->assertFalse($complete(['city' => ''] + self::COMPLETE_ADDRESS));
+        $this->assertFalse($complete(self::COMPLETE_ADDRESS, ['street' => ''] + self::COMPLETE_ADDRESS));
+        $this->assertFalse($complete(['postcode' => ''] + self::COMPLETE_ADDRESS));
+        // zip optional (Ireland), region required (USA)
+        $this->assertTrue($complete(['postcode' => '', 'country_id' => 'IE'] + self::COMPLETE_ADDRESS));
+        $this->assertFalse($complete(['country_id' => 'US'] + self::COMPLETE_ADDRESS));
+        $this->assertTrue($complete(['country_id' => 'US', 'region' => 'California'] + self::COMPLETE_ADDRESS));
+
+        $this->telephoneRequired = true;
+        $this->assertFalse($complete(self::COMPLETE_ADDRESS));
+        $this->assertTrue($complete(['telephone' => '0431 1'] + self::COMPLETE_ADDRESS, ['telephone' => '0431 2'] + self::COMPLETE_ADDRESS));
+    }
+
+    private function addressFormData(array $data = []): array
+    {
+        return array_merge([
+            'firstname' => ' Jane ',
+            'lastname' => 'Doe',
+            'company' => '',
+            'street' => ['Coral Avenue 3', ' ', 'Apartment 203'],
+            'postcode' => '24103',
+            'city' => 'Kiel',
+            'country_id' => 'de',
+            'region' => '',
+            'telephone' => '0170 555',
+        ], $data);
+    }
+
+    public function testSaveAddressesSameAsBilling(): void
     {
         $this->telephoneRequired = true;
         $shippingAddress = $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate']);
-        $billingAddress = $this->createQuoteAddress(['telephone' => '0431 123']);
-        $quote = $this->createExpressQuote(
-            self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true],
-            ['customer_id' => 5],
-            $shippingAddress,
-            $billingAddress
-        );
-        $this->quoteManagement = $this->createStub(QuoteManagement::class);
-        $this->quoteManagement->method('submit')->willReturn($this->createOrder());
+        $billingAddress = $this->createQuoteAddress();
+        $quote = $this->createExpressQuote(self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true], [], $shippingAddress, $billingAddress);
+        $this->quoteRepository = $this->createMock(CartRepositoryInterface::class);
+        $this->quoteRepository->expects($this->once())->method('save')->with($quote);
         $checkout = $this->createCheckout();
 
-        $checkout->place($quote, ' 0170 555 ');
+        $checkout->saveAddresses($quote, $this->addressFormData(), null);
 
-        // an existing phone number is kept
-        $this->assertSame('0431 123', $billingAddress->getTelephone());
-        $this->assertSame('0170 555', $shippingAddress->getTelephone());
-        $this->assertFalse($checkout->isTelephoneMissing($quote));
+        foreach ([$billingAddress, $shippingAddress] as $address) {
+            $this->assertSame('Jane', $address->getFirstname());
+            $this->assertSame(['Coral Avenue 3', 'Apartment 203'], $address->getStreet());
+            $this->assertSame('DE', $address->getCountryId());
+            $this->assertSame('0170 555', $address->getTelephone());
+            $this->assertNull($address->getCompany());
+        }
+        $this->assertSame(1, $shippingAddress->getSameAsBilling());
+        // the only shipping rate stays chosen
+        $this->assertSame('flatrate_flatrate', $shippingAddress->getShippingMethod());
+        $this->assertTrue($checkout->isAddressComplete($quote));
+    }
+
+    public function testSaveAddressesWithOwnShippingAddress(): void
+    {
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate']);
+        $billingAddress = $this->createQuoteAddress();
+        $quote = $this->createExpressQuote(self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true], [], $shippingAddress, $billingAddress);
+
+        $this->createCheckout()->saveAddresses(
+            $quote,
+            $this->addressFormData(),
+            $this->addressFormData(['firstname' => 'John', 'country_id' => 'US', 'region' => 'CA', 'company' => 'ACME'])
+        );
+
+        $this->assertSame('Jane', $billingAddress->getFirstname());
+        $this->assertSame('John', $shippingAddress->getFirstname());
+        $this->assertSame('ACME', $shippingAddress->getCompany());
+        $this->assertSame(12, $shippingAddress->getData('region_id'));
+        $this->assertSame(0, $shippingAddress->getSameAsBilling());
+    }
+
+    public function testSaveAddressesNeedsTheRequiredFields(): void
+    {
+        $this->telephoneRequired = true;
+        $quote = $this->createExpressQuote(self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true]);
+        $this->quoteRepository = $this->createMock(CartRepositoryInterface::class);
+        $this->quoteRepository->expects($this->never())->method('save');
+        $checkout = $this->createCheckout();
+
+        $this->expectException(LocalizedException::class);
+        $checkout->saveAddresses($quote, $this->addressFormData(), $this->addressFormData(['telephone' => ' ']));
+    }
+
+    public function testSaveAddressesNeedsTheApproval(): void
+    {
+        $this->expectException(LocalizedException::class);
+        $this->createCheckout()->saveAddresses($this->createExpressQuote(self::INTENT_STARTED), $this->addressFormData(), null);
     }
 
     public function testPlaceNeedsAShippingMethod(): void
@@ -766,7 +868,7 @@ class CheckoutTest extends TestCase
         $quote = $this->createExpressQuote(
             self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true],
             ['grand_total' => 35.00],
-            $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate'])
+            $this->createShippingAddress(['flatrate_flatrate'], ['shipping_method' => 'flatrate_flatrate'] + self::COMPLETE_ADDRESS)
         );
         $this->quoteManagement = $this->createMock(QuoteManagement::class);
         $this->quoteManagement->expects($this->never())->method('submit');

@@ -44,6 +44,11 @@ $rateGroups = $isVirtual ? [] : $block->getShippingRateGroups();
                         <?= $escaper->escapeHtml($line) ?><br>
                     <?php endforeach; ?>
                 </address>
+                <div class="box-actions">
+                    <a class="action edit" href="<?= $escaper->escapeUrl($block->getAddressUrl()) ?>">
+                        <span><?= $escaper->escapeHtml(__('Edit')) ?></span>
+                    </a>
+                </div>
             </div>
             <?php if (!$isVirtual): ?>
                 <div class="box box-order-shipping-address">
@@ -53,6 +58,11 @@ $rateGroups = $isVirtual ? [] : $block->getShippingRateGroups();
                             <?= $escaper->escapeHtml($line) ?><br>
                         <?php endforeach; ?>
                     </address>
+                    <div class="box-actions">
+                        <a class="action edit" href="<?= $escaper->escapeUrl($block->getAddressUrl()) ?>">
+                            <span><?= $escaper->escapeHtml(__('Edit')) ?></span>
+                        </a>
+                    </div>
                 </div>
             <?php endif; ?>
         </div>
@@ -154,25 +164,6 @@ $rateGroups = $isVirtual ? [] : $block->getShippingRateGroups();
     <form method="post" id="payone-cp-express-place-order" class="form payone-cp-express-place-order"
           action="<?= $escaper->escapeUrl($block->getPlaceOrderUrl()) ?>">
         <?= $block->getBlockHtml('formkey') ?>
-        <?php if ($block->isTelephoneMissing()): ?>
-            <fieldset class="fieldset payone-cp-express-telephone">
-                <legend class="legend"><span><?= $escaper->escapeHtml(__('Contact Information')) ?></span></legend>
-                <p>
-                    <?= $escaper->escapeHtml(__('PayPal did not send a phone number. Please enter it for your order.')) ?>
-                </p>
-                <div class="field telephone<?= $block->isTelephoneRequired() ? ' required' : '' ?>">
-                    <label class="label" for="payone-cp-express-telephone">
-                        <span><?= $escaper->escapeHtml(__('Phone Number')) ?></span>
-                    </label>
-                    <div class="control">
-                        <input type="tel" name="telephone" id="payone-cp-express-telephone" class="input-text"
-                               autocomplete="tel" maxlength="255"
-                               value="<?= $escaper->escapeHtmlAttr($block->getTelephone()) ?>"
-                               <?= $block->isTelephoneRequired() ? 'required="required"' : '' ?>>
-                    </div>
-                </div>
-            </fieldset>
-        <?php endif; ?>
         <?= $block->getChildHtml('agreements') ?>
         <div class="actions-toolbar">
             <div class="primary">
