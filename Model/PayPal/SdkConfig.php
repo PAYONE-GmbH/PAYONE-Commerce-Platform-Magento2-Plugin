@@ -94,7 +94,9 @@ class SdkConfig
      *
      * The intent matches requiresApproval of the payment request. Pay Later: enable-funding or disable-funding.
      * Commit: true for "Pay Now" (checkout), false for "Continue" (Express, confirmed on the review page). Test mode:
-     * buyer-country is the default country of the shop, PayPal only accepts it in the sandbox.
+     * buyer-country is the country of the shop locale (e.g. de_DE: DE), otherwise the default country of the shop.
+     * PayPal only accepts it in the sandbox. The locale fits the currency better than the default country, which is
+     * often left at US: with buyer-country US PayPal does not offer Pay Later for EUR.
      *
      * @param bool $payLater
      * @param bool $automaticCapture
@@ -127,12 +129,27 @@ class SdkConfig
             'disableFunding' => implode(',', $disabledFunding),
         ];
         if (!$this->generalConfig->isLiveMode($storeId)) {
-            // only for the PayPal sandbox: funding sources like "Pay Later" are offered for the shop's country
-            $country = (string)$this->generalConfig->getValue('general/country/default', $storeId);
+            // only for the PayPal sandbox: funding sources like "Pay Later" are offered for the buyer's country
+            $country = $this->getBuyerCountry($config['locale'], $storeId);
             if ($country !== '') {
-                $config['buyerCountry'] = strtoupper($country);
+                $config['buyerCountry'] = $country;
             }
         }
         return $config;
+    }
+
+    /**
+     * Country for buyer-country in the sandbox: of the locale, otherwise the default country of the shop
+     *
+     * @param string $locale e.g. de_DE
+     * @param int|string|null $storeId
+     * @return string
+     */
+    private function getBuyerCountry(string $locale, int|string|null $storeId): string
+    {
+        if (preg_match('/^[a-z]{2,3}_([A-Z]{2})$/', $locale, $matches)) {
+            return $matches[1];
+        }
+        return strtoupper((string)$this->generalConfig->getValue('general/country/default', $storeId));
     }
 }

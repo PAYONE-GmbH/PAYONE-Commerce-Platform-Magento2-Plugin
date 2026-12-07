@@ -32,13 +32,23 @@ class SdkConfigTest extends TestCase
      *
      * @param bool $live
      * @param string|null $liveMerchantId
+     * @param string $defaultCountry general/country/default
+     * @param string $locale
      * @return SdkConfig
      */
-    public static function create(bool $live, ?string $liveMerchantId = 'LIVEMERCHANT1'): SdkConfig
-    {
-        $generalConfig = new class($live, $liveMerchantId) extends GeneralConfig {
-            public function __construct(private readonly bool $live, private readonly ?string $merchantId)
-            {
+    public static function create(
+        bool $live,
+        ?string $liveMerchantId = 'LIVEMERCHANT1',
+        string $defaultCountry = 'de',
+        string $locale = 'de_DE'
+    ): SdkConfig {
+        $generalConfig = new class($live, $liveMerchantId, $defaultCountry, $locale) extends GeneralConfig {
+            public function __construct(
+                private readonly bool $live,
+                private readonly ?string $merchantId,
+                private readonly string $defaultCountry,
+                private readonly string $locale
+            ) {
             }
 
             public function isLiveMode(int|string|null $store = null): bool
@@ -53,12 +63,12 @@ class SdkConfigTest extends TestCase
 
             public function getValue(string $path, int|string|null $store = null): mixed
             {
-                return $path === 'general/country/default' ? 'de' : null;
+                return $path === 'general/country/default' ? $this->defaultCountry : null;
             }
 
             public function getLocale(int|string|null $store = null): string
             {
-                return 'de_DE';
+                return $this->locale;
             }
         };
         return new SdkConfig($generalConfig);
@@ -113,5 +123,13 @@ class SdkConfigTest extends TestCase
         $this->assertSame('', $config['enableFunding']);
         $this->assertSame('card,sepa,paylater', $config['disableFunding']);
         $this->assertArrayNotHasKey('buyerCountry', $config);
+    }
+
+    public function testBuyerCountryInTheSandboxIsTheCountryOfTheShopLocale(): void
+    {
+        // Luma default country US with German locale: buyer-country=US would hide Pay Later for EUR
+        $this->assertSame('DE', self::create(false, null, 'US', 'de_DE')->getScriptConfig(true, false, false)['buyerCountry']);
+        $this->assertSame('FR', self::create(false, null, 'DE', 'fr_FR')->getScriptConfig(true, false, false)['buyerCountry']);
+        $this->assertSame('AT', self::create(false, null, 'at', '')->getScriptConfig(true, false, false)['buyerCountry']);
     }
 }
