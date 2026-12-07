@@ -36,12 +36,14 @@ use Magento\Framework\View\Page\Title;
 use Magento\Framework\View\Result\Page;
 use Magento\Framework\View\Result\PageFactory;
 use Magento\Quote\Model\Quote;
+use Magento\Framework\UrlInterface;
 use Payone\CommercePlatform\Controller\Express\Address;
 use Payone\CommercePlatform\Controller\Express\PlaceOrder;
 use Payone\CommercePlatform\Controller\Express\Returned;
 use Payone\CommercePlatform\Controller\Express\SaveAddress;
 use Payone\CommercePlatform\Controller\Express\Review;
 use Payone\CommercePlatform\Controller\Express\SaveShippingMethod;
+use Payone\CommercePlatform\Controller\Express\SdkApprove;
 use Payone\CommercePlatform\Controller\Express\SdkStart;
 use Payone\CommercePlatform\Controller\Express\Start;
 use Payone\CommercePlatform\Model\Express\Checkout;
@@ -121,6 +123,96 @@ class ExpressControllersTest extends TestCase
         $this->expectRedirectPath('checkout/cart');
 
         (new Start($this->session, $this->checkout, $this->redirectFactory, $this->messageManager, $logger))->execute();
+    }
+
+    private function createJson(): array
+    {
+        $json = new class extends Json {
+            public array $data = [];
+            public int $code = 200;
+
+            public function __construct()
+            {
+            }
+
+            public function setData($data, $cycleCheck = false, $options = [])
+            {
+                $this->data = $data;
+                return $this;
+            }
+
+            public function setHttpResponseCode($httpCode)
+            {
+                $this->code = $httpCode;
+                return $this;
+            }
+        };
+        $jsonFactory = $this->createStub(JsonFactory::class);
+        $jsonFactory->method('create')->willReturn($json);
+        return [$json, $jsonFactory];
+    }
+
+    private function createSdkApprove(?LoggerInterface $logger = null): array
+    {
+        [$json, $jsonFactory] = $this->createJson();
+        $url = $this->createStub(UrlInterface::class);
+        $url->method('getUrl')->willReturnCallback(static fn (string $path) => 'https://shop.test/'.$path.'/');
+        $controller = new SdkApprove(
+            $this->session,
+            $this->checkout,
+            $jsonFactory,
+            $url,
+            $this->messageManager,
+            $logger ?? $this->createStub(LoggerInterface::class)
+        );
+        return [$controller, $json];
+    }
+
+    public function testSdkApproveContinuesToTheReview(): void
+    {
+        $this->checkout->expects($this->once())->method('returnFromPayPal')->with($this->quote, true)->willReturn(true);
+        $this->checkout->method('isAddressComplete')->willReturn(true);
+        [$controller, $json] = $this->createSdkApprove();
+
+        $controller->execute();
+        $this->assertSame(200, $json->code);
+        $this->assertSame(['redirectUrl' => 'https://shop.test/payone_cp/express/review/'], $json->data);
+    }
+
+    public function testSdkApproveWithIncompleteAddressToTheAddressPage(): void
+    {
+        $this->checkout->method('returnFromPayPal')->willReturn(true);
+        $this->checkout->method('isAddressComplete')->willReturn(false);
+        $this->messageManager->expects($this->once())->method('addNoticeMessage');
+        [$controller, $json] = $this->createSdkApprove();
+
+        $controller->execute();
+        $this->assertSame(['redirectUrl' => 'https://shop.test/payone_cp/express/address/'], $json->data);
+    }
+
+    public function testSdkApproveWithoutPayPalDataToPayPal(): void
+    {
+        $this->checkout->method('returnFromPayPal')->willThrowException(
+            new PayPalDataMissingException(__('No data'), 'https://www.sandbox.paypal.com/checkoutnow?token=5O1')
+        );
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('warning');
+        [$controller, $json] = $this->createSdkApprove($logger);
+
+        $controller->execute();
+        $this->assertSame(200, $json->code);
+        $this->assertSame(['redirectUrl' => 'https://www.sandbox.paypal.com/checkoutnow?token=5O1'], $json->data);
+    }
+
+    public function testSdkApproveErrorBackToTheCart(): void
+    {
+        $this->checkout->method('returnFromPayPal')->willThrowException(new LocalizedException(__('Expired')));
+        $this->messageManager->expects($this->once())->method('addErrorMessage');
+        [$controller, $json] = $this->createSdkApprove();
+
+        $controller->execute();
+        $this->assertSame(400, $json->code);
+        $this->assertSame(['error' => 'Expired', 'redirectUrl' => 'https://shop.test/checkout/cart/'], $json->data);
     }
 
     private function createSdkStart(?LoggerInterface $logger = null): array

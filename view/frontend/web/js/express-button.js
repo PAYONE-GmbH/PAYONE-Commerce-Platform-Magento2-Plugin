@@ -30,7 +30,8 @@ define(
          * order id → after the approval to payone_cp/express/returned (addresses from PayPal, review page). If the SDK
          * can not be loaded the link to the redirect (payone_cp/express/start) is shown instead.
          *
-         * Config: sdk (Model\PayPal\SdkConfig::getScriptConfig()), currency, sdkStartUrl, returnedUrl, startUrl
+         * Config: sdk (Model\PayPal\SdkConfig::getScriptConfig()), currency, sdkStartUrl, sdkApproveUrl, returnedUrl,
+         * startUrl
          */
         return function (config, element) {
             var containerId = element.id,
@@ -88,6 +89,29 @@ define(
             }
 
             /**
+             * Takes the PayPal data of the payment intent into the quote and continues to review/address page
+             *
+             * @returns {Promise}
+             */
+            function approve() {
+                return new Promise(function (resolve) {
+                    $.ajax({
+                        url: config.sdkApproveUrl,
+                        type: 'POST',
+                        dataType: 'json',
+                        data: {form_key: $.mage.cookies.get('form_key')}
+                    }).always(function (response, status) {
+                        var data = status === 'success' ? response : response.responseJSON,
+                            fallback = config.returnedUrl + (config.returnedUrl.indexOf('?') === -1 ? '?' : '&')
+                                + 'approved=1';
+
+                        window.location.assign(data && data.redirectUrl ? data.redirectUrl : fallback);
+                        resolve();
+                    });
+                });
+            }
+
+            /**
              * Renders the PayPal buttons into the container if it exists and is still empty
              *
              * The minicart content can be rendered again by Knockout, so the container is looked up by its id.
@@ -108,10 +132,8 @@ define(
                             return createOrder(container);
                         },
                         onApprove: function () {
-                            // approved=1: approved in the popup, not cancelled (see Controller\Express\Returned)
-                            window.location.assign(
-                                config.returnedUrl + (config.returnedUrl.indexOf('?') === -1 ? '?' : '&') + 'approved=1'
-                            );
+                            // GetPaymentIntent while the PayPal flow is still running (Controller\Express\SdkApprove)
+                            return approve();
                         },
                         onError: function () {
                             if (redirectUrl) {
