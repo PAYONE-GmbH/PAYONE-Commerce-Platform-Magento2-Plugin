@@ -603,8 +603,7 @@ class Checkout
             throw new LocalizedException(__('There is no shipping to this country.'));
         }
         if ($shippingAddress->getShippingMethod() !== $rate) {
-            $shippingAddress->setShippingMethod($rate);
-            $shippingAddress->setCollectShippingRates(true);
+            $this->applyShippingMethod($quote, $rate);
             $quote->setTotalsCollectedFlag(false);
             $quote->collectTotals();
         }
@@ -641,8 +640,7 @@ class Checkout
 
         $rate = $this->getShippingRateForCountryChange($quote);
         if ($rate !== null && $shippingAddress->getShippingMethod() !== $rate) {
-            $shippingAddress->setShippingMethod($rate);
-            $shippingAddress->setCollectShippingRates(true);
+            $this->applyShippingMethod($quote, $rate);
             $quote->setTotalsCollectedFlag(false);
             $quote->collectTotals();
         }
@@ -698,12 +696,37 @@ class Checkout
         if (!$shippingAddress->getShippingRateByCode($shippingMethod)) {
             throw new LocalizedException(__('The requested shipping method is not available.'));
         }
-        $shippingAddress->setShippingMethod($shippingMethod);
-        $shippingAddress->setCollectShippingRates(true);
+        $this->applyShippingMethod($quote, $shippingMethod);
 
         $quote->setTotalsCollectedFlag(false);
         $quote->collectTotals();
         $this->quoteRepository->save($quote);
+        // PayPal shows the new amount (shipping costs) right away, not only when the order is placed
+        $this->updatePaymentIntent($quote);
+    }
+
+    /**
+     * Sets the shipping method on the shipping address and on the shipping assignment of the quote
+     *
+     * The quote of the checkout session is loaded with the cart repository, which adds a shipping assignment with
+     * the shipping method of that moment. QuoteRepository::save() writes this assignment back to the address, so
+     * without updating it the previous shipping method would be restored (same as Magento\Paypal\Model\Express\Checkout).
+     *
+     * @param Quote $quote
+     * @param string|null $shippingMethod carrier_method, null to reset
+     * @return void
+     */
+    private function applyShippingMethod(Quote $quote, ?string $shippingMethod): void
+    {
+        $shippingAddress = $quote->getShippingAddress();
+        $shippingAddress->setShippingMethod($shippingMethod);
+        $shippingAddress->setCollectShippingRates(true);
+
+        $extensionAttributes = $quote->getExtensionAttributes();
+        $assignments = $extensionAttributes ? $extensionAttributes->getShippingAssignments() : null;
+        foreach ($assignments ?: [] as $assignment) {
+            $assignment->getShipping()->setMethod($shippingMethod);
+        }
     }
 
     /**
@@ -1036,8 +1059,7 @@ class Checkout
         if ($current !== '' && in_array($current, $rates, true)) {
             return;
         }
-        $shippingAddress->setShippingMethod(count($rates) === 1 ? $rates[0] : null);
-        $shippingAddress->setCollectShippingRates(true);
+        $this->applyShippingMethod($quote, count($rates) === 1 ? $rates[0] : null);
         $quote->setTotalsCollectedFlag(false);
         $quote->collectTotals();
     }
