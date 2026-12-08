@@ -22,7 +22,7 @@ define(['jquery'], function ($) {
      * Loads the PayPal JavaScript SDK once per page and configuration
      *
      * Parameters see Model\PayPal\SdkConfig::getScriptConfig(). Every configuration gets its own namespace
-     * (data-namespace), so PayPal and PayPal Express can use different settings (e.g. "Pay Later") on one page.
+     * (data-namespace), so different configurations can use different settings (e.g. "Pay Later") on one page.
      *
      * @param {Object} config
      * @param {string} currency

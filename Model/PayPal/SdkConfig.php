@@ -24,7 +24,7 @@ use Payone\CommercePlatform\Gateway\Config\GeneralConfig;
 use Payone\CommercePlatform\Model\Payone;
 
 /**
- * Parameters of the PayPal JavaScript SDK for PayPal and PayPal Express
+ * Parameters of the PayPal JavaScript SDK for PayPal
  *
  * PAYONE requires its own PayPal client ID when the buttons are rendered: one fixed ID for live and one for test. The
  * PayPal merchant ID (account ID) is fixed for test, for live it is the merchant's own (config
@@ -93,7 +93,7 @@ class SdkConfig
      * Parameters for loading the SDK in the browser
      *
      * The intent matches requiresApproval of the payment request. Pay Later: enable-funding or disable-funding.
-     * Commit: true for "Pay Now" (checkout), false for "Continue" (Express, confirmed on the review page). Test mode:
+     * Commit: true for "Pay Now" (checkout), false for "Continue" (confirmed later in the shop). Test mode:
      * buyer-country is the country of the shop locale (e.g. de_DE: DE), otherwise the default country of the shop.
      * PayPal only accepts it in the sandbox. The locale fits the currency better than the default country, which is
      * often left at US: with buyer-country US PayPal does not offer Pay Later for EUR.

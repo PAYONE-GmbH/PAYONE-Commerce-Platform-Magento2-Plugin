@@ -41,7 +41,7 @@
         </field>
         <field id="sdk_merchant_id" translate="label,comment" type="text" sortOrder="24" showInDefault="1" showInWebsite="1" showInStore="1">
             <label>PayPal merchant ID (live)</label>
-            <comment>Your PayPal merchant ID (account ID) for the PayPal buttons of PayPal and PayPal Express in live mode - not the PAYONE merchant ID. In test mode the fixed test merchant ID of PAYONE is used.</comment>
+            <comment>Your PayPal merchant ID (account ID) for the PayPal buttons in live mode - not the PAYONE merchant ID. In test mode the fixed test merchant ID of PAYONE is used.</comment>
             <config_path>payment/payone_cp_paypal/sdk_merchant_id</config_path>
         </field>
         <field id="paylater_active" translate="label,comment" type="select" sortOrder="25" showInDefault="1" showInWebsite="1" showInStore="1">
