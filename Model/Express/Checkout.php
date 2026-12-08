@@ -353,6 +353,7 @@ class Checkout
         $payment->setQuote($quote);
         $payment->importData(['method' => Payone::METHOD_PAYPAL_EXPRESS, 'checks' => self::METHOD_CHECKS]);
         $this->resetState($quote);
+        $this->preselectDefaultShipping($quote);
 
         try {
             $intent = $this->commandPool->get('create_payment_intent')->execute([
@@ -609,6 +610,42 @@ class Checkout
         }
         $this->quoteRepository->save($quote);
         $this->updatePaymentIntent($quote);
+    }
+
+    /**
+     * Standard shipping costs for the start of PayPal Express, so PayPal shows the amount including shipping
+     *
+     * Without delivery country (no shipping estimate in the cart) the default country of the shop is used. The
+     * current shipping method stays if it is available, otherwise the cheapest one is chosen. The delivery country of
+     * PayPal follows with onShippingAddressChange (changeShippingCountry) or on the return.
+     *
+     * @param Quote $quote
+     * @return void
+     */
+    private function preselectDefaultShipping(Quote $quote): void
+    {
+        if ($quote->isVirtual()) {
+            return;
+        }
+        $shippingAddress = $quote->getShippingAddress();
+        if ((string)$shippingAddress->getCountryId() === '') {
+            $country = (string)$this->directoryHelper->getDefaultCountry($quote->getStoreId());
+            if ($country === '') {
+                return;
+            }
+            $shippingAddress->setCountryId($country);
+        }
+        $shippingAddress->setCollectShippingRates(true);
+        $quote->setTotalsCollectedFlag(false);
+        $quote->collectTotals();
+
+        $rate = $this->getShippingRateForCountryChange($quote);
+        if ($rate !== null && $shippingAddress->getShippingMethod() !== $rate) {
+            $shippingAddress->setShippingMethod($rate);
+            $shippingAddress->setCollectShippingRates(true);
+            $quote->setTotalsCollectedFlag(false);
+            $quote->collectTotals();
+        }
     }
 
     /**

@@ -172,6 +172,7 @@ class CheckoutTest extends TestCase
         $helper = $this->createStub(DirectoryHelper::class);
         $helper->method('isZipCodeOptional')->willReturnCallback(static fn (string $country) => $country === 'IE');
         $helper->method('isRegionRequired')->willReturnCallback(static fn (string $country) => $country === 'US');
+        $helper->method('getDefaultCountry')->willReturn('DE');
         return $helper;
     }
 
@@ -306,6 +307,44 @@ class CheckoutTest extends TestCase
         $this->assertSame(self::INTENT_STARTED, $payment->getAdditionalInformation());
         $this->assertTrue($checkout->isStarted($quote));
         $this->assertFalse($checkout->isApproved($quote));
+    }
+
+    public function testStartPreselectsTheStandardShippingOfTheDefaultCountry(): void
+    {
+        $this->commandResults['create_payment_intent'] = [
+            'paymentIntentOutput' => [
+                'paymentIntentId' => 'a54749ff',
+                'redirectPaymentMethodSpecificOutput' => [
+                    'redirectData' => ['redirectURL' => 'https://paypal.test/checkoutnow?token=EC-1'],
+                ],
+            ],
+        ];
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate']);
+        $quote = $this->createExpressQuote([], [], $shippingAddress);
+
+        $this->createCheckout()->start($quote);
+
+        $this->assertSame('DE', $shippingAddress->getCountryId());
+        $this->assertSame('flatrate_flatrate', $shippingAddress->getShippingMethod());
+    }
+
+    public function testStartKeepsTheCountryOfTheShippingEstimate(): void
+    {
+        $this->commandResults['create_payment_intent'] = [
+            'paymentIntentOutput' => [
+                'paymentIntentId' => 'a54749ff',
+                'redirectPaymentMethodSpecificOutput' => [
+                    'redirectData' => ['redirectURL' => 'https://paypal.test/checkoutnow?token=EC-1'],
+                ],
+            ],
+        ];
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate'], ['country_id' => 'AT']);
+        $quote = $this->createExpressQuote([], [], $shippingAddress);
+
+        $this->createCheckout()->start($quote);
+
+        $this->assertSame('AT', $shippingAddress->getCountryId());
+        $this->assertSame('flatrate_flatrate', $shippingAddress->getShippingMethod());
     }
 
     public function testStartFailsWithoutRedirectUrl(): void
