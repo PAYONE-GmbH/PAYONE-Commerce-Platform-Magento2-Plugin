@@ -82,6 +82,7 @@ class ApplePayConfigTest extends TestCase
             'certificate_file' => 'cert',
             'private_key_file' => 'key',
             'private_key_password' => 'pw',
+            'supported_networks' => 'visa,masterCard',
         ];
 
         $this->assertTrue($this->config->isConfigurationComplete());
@@ -93,11 +94,12 @@ class ApplePayConfigTest extends TestCase
 
     public static function incompleteProvider(): array
     {
-        $complete = ['merchant_identifier' => 'm', 'certificate_file' => 'c', 'private_key_file' => 'k'];
+        $complete = ['merchant_identifier' => 'm', 'certificate_file' => 'c', 'private_key_file' => 'k', 'supported_networks' => 'visa'];
         return [
             'no merchant id' => [array_merge($complete, ['merchant_identifier' => ' '])],
             'no certificate' => [array_merge($complete, ['certificate_file' => null])],
             'no private key' => [array_merge($complete, ['private_key_file' => ''])],
+            'no card network' => [array_merge($complete, ['supported_networks' => ''])],
         ];
     }
 
@@ -134,6 +136,30 @@ class ApplePayConfigTest extends TestCase
         $this->assertSame([], $this->config->getSupportedNetworks());
         $this->paymentValues = ['supported_networks' => 'visa,,masterCard'];
         $this->assertSame(['visa', 'masterCard'], $this->config->getSupportedNetworks());
+    }
+
+    public function testDomainAssociationIsTrimmed(): void
+    {
+        $this->paymentValues = ['domain_association' => "  7B227073704964223A2246\r\n"];
+        $this->assertSame('7B227073704964223A2246', $this->config->getDomainAssociation());
+    }
+
+    public static function invalidDomainAssociationProvider(): array
+    {
+        return [
+            'not configured' => [null],
+            'only whitespace' => ["  \n "],
+            'control character' => ["abc\x00def"],
+            'non ascii' => ['abcädef'],
+            'too long' => [str_repeat('A', 65537)],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidDomainAssociationProvider')]
+    public function testInvalidDomainAssociationIsIgnored(?string $value): void
+    {
+        $this->paymentValues = ['domain_association' => $value];
+        $this->assertNull($this->config->getDomainAssociation());
     }
 
     public function testCountryCodeFromStoreInformation(): void

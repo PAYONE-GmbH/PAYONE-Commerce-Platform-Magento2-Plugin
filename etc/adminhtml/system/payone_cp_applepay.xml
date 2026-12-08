@@ -66,6 +66,10 @@
             <label>Card networks</label>
             <source_model>Payone\CommercePlatform\Model\Source\ApplePayNetworks</source_model>
         </field>
+        <field id="domain_association" translate="label,comment" type="textarea" sortOrder="95" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>Domain verification file</label>
+            <comment><![CDATA[Content of the file apple-developer-merchantid-domain-association(.txt) from the Apple Developer account. The shop serves it at /.well-known/apple-developer-merchantid-domain-association, so it does not have to be uploaded to the server. A file at this path on the web server takes precedence.]]></comment>
+        </field>
         <field id="min_order_total" translate="label" type="text" sortOrder="100" showInDefault="1" showInWebsite="1" showInStore="1">
             <label>Minimum Order Total</label>
             <config_path>payment/payone_cp_applepay/min_order_total</config_path>

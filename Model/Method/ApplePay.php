@@ -86,7 +86,7 @@ class ApplePay extends PayoneMethod
     }
 
     /**
-     * Only available if merchant identifier, certificate and private key are configured
+     * Only available if merchant identifier, certificate, private key and card networks are configured
      *
      * @param CartInterface|null $quote
      * @return bool
