@@ -63,6 +63,7 @@ trait QuoteMockTrait
             'hasItems',
             'reserveOrderId',
             'getId',
+            'getExtensionAttributes',
         ], $methods));
         $quote->setData(array_merge([
             'entity_id' => 7,
@@ -79,6 +80,9 @@ trait QuoteMockTrait
         $quote->method('hasItems')->willReturn(true);
         $quote->method('reserveOrderId')->willReturnSelf();
         $quote->method('getId')->willReturnCallback(static fn () => $quote->getData('entity_id'));
+        $quote->method('getExtensionAttributes')->willReturnCallback(
+            static fn () => $quote->getData('extension_attributes')
+        );
         return $quote;
     }
 

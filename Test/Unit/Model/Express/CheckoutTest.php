@@ -780,6 +780,54 @@ class CheckoutTest extends TestCase
         $this->assertSame('tablerate_bestway', $shippingAddress->getShippingMethod());
     }
 
+    public function testSetShippingMethodUpdatesTheShippingAssignmentAndTheIntent(): void
+    {
+        $shippingAddress = $this->createShippingAddress(['flatrate_flatrate', 'tablerate_bestway'], ['shipping_method' => 'flatrate_flatrate']);
+        $quote = $this->createExpressQuote(
+            self::INTENT_STARTED + [PayPalExpress::KEY_APPROVED => true],
+            ['grand_total' => 38.00],
+            $shippingAddress
+        );
+        // shipping assignment of the cart repository with the shipping method at loading time
+        $shipping = new class {
+            private ?string $method = 'flatrate_flatrate';
+            public function getMethod(): ?string
+            {
+                return $this->method;
+            }
+            public function setMethod(?string $method): void
+            {
+                $this->method = $method;
+            }
+        };
+        $assignment = new class ($shipping) {
+            public function __construct(private readonly object $shipping)
+            {
+            }
+            public function getShipping(): object
+            {
+                return $this->shipping;
+            }
+        };
+        $quote->setData('extension_attributes', new class ([$assignment]) {
+            public function __construct(private readonly array $assignments)
+            {
+            }
+            public function getShippingAssignments(): array
+            {
+                return $this->assignments;
+            }
+        });
+        $checkout = $this->createCheckout();
+
+        $checkout->setShippingMethod($quote, 'tablerate_bestway');
+
+        $this->assertSame('tablerate_bestway', $shippingAddress->getShippingMethod());
+        $this->assertSame('tablerate_bestway', $shipping->getMethod());
+        $this->assertSame(['patch_payment_intent'], array_column($this->executed, 0));
+        $this->assertSame('3800 EUR', $quote->getPayment()->getAdditionalInformation(PayPalExpress::KEY_INTENT_AMOUNT));
+    }
+
     public function testSetUnknownShippingMethodFails(): void
     {
         $checkout = $this->createCheckout();
