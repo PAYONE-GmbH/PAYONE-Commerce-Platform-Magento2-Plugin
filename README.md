@@ -2,8 +2,8 @@
 The PAYONE Commerce Platform extension connects your Magento 2 shop to the [PAYONE Commerce Platform](https://www.payone.com) API. Payments are created as commerce cases including the shopping cart, and all follow-up operations such as capture, refund and cancellation are handled directly from the Magento Admin Panel.
 
 ## Requirements
-*	Magento 2.4.4 or higher
-*	PHP 8.1, 8.2, 8.3, 8.4 or 8.5
+*	Magento 2.4.7 or higher
+*	PHP 8.3, 8.4 or 8.5
 *	A PAYONE Commerce Platform merchant account with API key and API secret
 *	Magento cron (`bin/magento cron:run`) running every minute – it starts the message queue consumer that processes the webhooks
 
@@ -83,6 +83,8 @@ If the address check or credit rating of the previous module is active, it filte
 	3. Create the Apple Pay Payment Processing Certificate with the certificate signing request you receive from PAYONE customer service – PAYONE decrypts the payment data with it.
 
 	Apple Pay is offered in Safari and, through Apple's Apple Pay JS SDK, also in other browsers (payment via QR code with an iPhone). The customer confirms the payment in the Apple Pay sheet, then the order is placed with the addresses of the checkout; a 3-D Secure redirect may follow.
+*	**PayPal buttons (JavaScript SDK):** with *Use PayPal buttons (JavaScript SDK)* in the PayPal settings, the checkout shows the PayPal buttons instead of *Place Order* and PayPal opens in a popup. The PayPal client ID of PAYONE is fixed and set automatically for the API environment (test or live). In test mode PAYONE's fixed test merchant ID is used; for live enter your *PayPal merchant ID (live)* – without it the customer is redirected as before. *Offer "Pay Later"* switches the "Pay Later" button of PayPal on or off – this is only possible with the JavaScript SDK.
+	A click on a PayPal button places the order; PAYONE returns the PayPal order id for the popup (`javaScriptSdkFlow`). After the popup the order is completed (`POST …/complete-order` with `CONFIRM_ORDER_STATUS`) and the payment status is checked like after a redirect: paid → success page, cancelled → back to the checkout with the restored cart. If the PayPal script cannot be loaded, the checkout falls back to the redirect.
 *	**Webhooks:** Register the webhook URL `https://<your-shop-domain>/payone_cp/webhook` in the PAYONE Commerce Portal (see [Installation](#4-register-the-webhook-in-the-payone-commerce-portal-required)).
 	Webhooks are only accepted with a valid signature of your API key. Additionally, only the IP addresses PAYONE sends webhooks from are accepted (setting *General → IP addresses → Valid PAYONE IPs*, prefilled with PAYONE's addresses). We recommend keeping this list active; an empty list disables the check.
 *	**Shop behind a proxy or load balancer:** enter the IP addresses of your own proxies / load balancers (e.g. Varnish, SSL terminator, CDN) in *General → IP addresses → Trusted proxies*. For requests from these addresses the client IP is taken from the `X-Forwarded-For` header – otherwise the IP of the connection is used. This IP is checked against *Valid PAYONE IPs* and sent to PAYONE with the payment (*Transmit IP address*, always for Secured Invoice / Secured Direct Debit). Without this setting every webhook is rejected with the IP of the proxy, and PAYONE gets the proxy's IP instead of the customer's (which weakens the risk check of Secured Invoice / Secured Direct Debit). If a webhook from a PAYONE IP arrives through a proxy that is not configured, the extension writes a hint with the proxy's IP to the log (`var/log/system.log`) – only enter it if it really is your own proxy.
